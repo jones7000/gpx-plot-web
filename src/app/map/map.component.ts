@@ -12,17 +12,30 @@ export class MapComponent {
 
   opacity: number = 1;
   gpxColor: string = "red";
-  gpxData: undefined;
-
-  latlongs = [];
+  uploadedFiles: { file: File, track: Leaflet.Polyline }[] = [];
+  saveDisabled: boolean = true;
 
   map!: L.Map;
+  selectedMapStyle: string = 'dark';
+  mapLayers: { [key: string]: Leaflet.TileLayer } = {
+    dark: Leaflet.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap &copy; CartoDB'
+    }),
+    light: Leaflet.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap Contributors'
+    }),
+    satellitelite: Leaflet.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenTopoMap'
+    }),
+    streets: Leaflet.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap HOT'
+    }),
+    satellite: Leaflet.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri & Contributors'
+    }),
+  };
   options = {
-    layers: [
-      Leaflet.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="http://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="http://cartodb.com/attributions">CartoDB</a>'
-      }),
-    ],
+    layers: [this.mapLayers['light']],
     zoom: 10,
     center: Leaflet.latLng(51.505, -0.09),
   };
@@ -31,99 +44,71 @@ export class MapComponent {
     this.map = map;
   }
 
-  getActivityColor(routeName): string {
-    this.gpxColor = "red";
-
-    const activityNames = ["Laufen", "Mountainbike", "Rennrad"];
-    const activityColors = ["green", "yellow", "blue"];
-
-    for(let i = 0; i < activityNames.length; i++) {
-      if (this.containsString(routeName, activityNames[i])) {
-        this.gpxColor = activityColors[i];
-      }
+  switchMapStyle() {
+    if (this.map) {
+      const currentTracks = this.uploadedFiles.map(entry => entry.track);
+      this.map.eachLayer(layer => this.map.removeLayer(layer));
+      this.mapLayers[this.selectedMapStyle].addTo(this.map);
+      currentTracks.forEach(track => track.addTo(this.map));
     }
-    return this.gpxColor;
-  }
-
-  containsString(mainString: string, subString: string): boolean {
-    return mainString.indexOf(subString) !== -1;
   }
 
   onFileSelected(event: any) {
-    const files = event.target.files;
-    for (let i = 0; i < files.length; i++) {
+    const files = Array.from(event.target.files) as File[];
+    this.saveDisabled = files.length === 0;
+
+    files.forEach(file => {
       const reader = new FileReader();
       reader.onload = (e: any) => {
         const gpxData = e.target.result;
         const geojson = gpx(new DOMParser().parseFromString(gpxData, 'text/xml'));
-        if (geojson && geojson.features && geojson.features.length > 0) {
+        if (geojson?.features?.length > 0) {
           const feature = geojson.features[0];
-          if (feature.geometry && feature.geometry.type === 'LineString') {
-            const latlngs = feature.geometry.coordinates.map((c: any) =>
-            Leaflet.latLng(c[1], c[0])
-            );
-            this.latlongs = latlngs;
-
-            // get name of gpx
-            const routeName = geojson.features[0].properties['name'];            
-
-            const track = Leaflet.polyline(latlngs, { color: this.getActivityColor(routeName), opacity: this.opacity }).addTo(this.map);
+          if (feature.geometry.type === 'LineString') {
+            const latlngs = feature.geometry.coordinates.map(c => Leaflet.latLng(c[1], c[0]));
+            const track = Leaflet.polyline(latlngs, { color: this.gpxColor, opacity: this.opacity }).addTo(this.map);
+            this.uploadedFiles.push({ file, track });
             this.map.fitBounds(track.getBounds());
           }
         }
       };
-      reader.readAsText(files[i]);
+      reader.readAsText(file);
+    });
+    (document.getElementById('fileInput') as HTMLInputElement).value = '';
+  }
+
+  removeFile(index: number) {
+    const entry = this.uploadedFiles[index];
+    if (entry) {
+      this.map.removeLayer(entry.track);
+      this.uploadedFiles.splice(index, 1);
+      this.saveDisabled = this.uploadedFiles.length === 0;
     }
   }
 
+  clearFilesAndTracks() {
+    this.uploadedFiles.forEach(entry => this.map.removeLayer(entry.track));
+    this.uploadedFiles = [];
+    (document.getElementById('fileInput') as HTMLInputElement).value = '';
+    this.saveDisabled = true;
+  }
+
   onOpacityChange() {
-    this.map.eachLayer((layer: any) => {
-      if (layer instanceof Leaflet.Polyline) {
-        layer.setStyle({ opacity: this.opacity });
-      }
-    });
+    this.uploadedFiles.forEach(entry => entry.track.setStyle({ opacity: this.opacity }));
   }
 
   async saveMapImage(): Promise<void> {
-    // Füge das node-Element in den Container ein
+    if (this.saveDisabled) return;
     const mapContainer = document.getElementById('map-container');
-
-    const rect = mapContainer.getBoundingClientRect();
-    console.log('x:', rect.x, 'y:', rect.y, 'width:', rect.width, 'heigth:', rect.height);
-
-    mapContainer.style.top = 0+'px';
-    mapContainer.style.left = 0+'px';
-
-    const excludeElements = document.getElementsByClassName('leaflet-control');
-
-    console.log(mapContainer.style.top);
-
-    // Konvertiere HTML zu Bild
-    await htmlToImage.toPng(mapContainer, { 
-      filter: (node) => {
-        // Elemente mit der Klasse "exclude-me" ausschließen
-        for (let i = 0; i < excludeElements.length; i++) {
-          if (excludeElements[i].contains(node)) {
-            return false;
-          }
-        }
-        return true;
-      }
+    await htmlToImage.toPng(mapContainer, {
+      filter: node => !node.classList.contains('leaflet-control')
     })
-    .then(function (dataUrl) {
-      var link = document.createElement('a');
+    .then(dataUrl => {
+      const link = document.createElement('a');
       link.download = 'map.png';
       link.href = dataUrl;
       link.click();
     })
-    .catch(function (error) {
-      console.error('Oops, something went wrong!', error);
-    });
-
-    // reset container style
-    mapContainer.style.top = null;
-    mapContainer.style.left = null;
-
-
+    .catch(error => console.error('Oops, something went wrong!', error));
   }
 }

@@ -1,14 +1,35 @@
-<div>
-  <input type="file" (change)="onFileSelected($event)" multiple>
-  <input type="range" min="0" max="1" step="0.1" [(ngModel)]="opacity" (ngModelChange)="onOpacityChange()">
-  <span>Opacity: {{opacity}}</span>
-  <button (click)="saveMapImage()">Save Image</button>
-</div>
+<div class="container">
 
-<br>
+  <h1>GPX Plot</h1>
 
-<div class="map-container" id="map-container"
-  leaflet
-  [leafletOptions]="options"
-  (leafletMapReady)="onMapReady($event)">
+  <div class="map-container" id="map-container" leaflet [leafletOptions]="options" (leafletMapReady)="onMapReady($event)"></div>
+  
+  <div class="file-upload">
+    <label for="fileInput" class="custom-file-upload">
+      Datei auswählen
+    </label>
+    <input type="file" id="fileInput" (change)="onFileSelected($event)" multiple>
+    <ul *ngIf="uploadedFiles.length > 0" class="file-list">
+      <li *ngFor="let file of uploadedFiles; let i = index">
+        <span class="file-name">{{ file.file.name }}</span>
+        <button class="remove-btn" (click)="removeFile(i)">❌</button>
+      </li>
+    </ul>
+    <!--<button class="clear-btn" (click)="clearFilesAndTracks()" [disabled]="uploadedFiles.length === 0">Alle löschen</button>-->
+  </div> 
+  <div class="map-style-selector">
+    <label for="mapStyle">Kartenstil:</label>
+    <select id="mapStyle" [(ngModel)]="selectedMapStyle" (change)="switchMapStyle()">
+      <option value="dark">Dunkel</option>
+      <option value="light">Hell</option>
+      <option value="satellite">Satellit</option>
+      <option value="satellitelite">Satellit lite</option>
+      <option value="streets">Straßen</option>
+    </select>
+  </div>
+  <div class="opacity-control">
+    <span>Opacity: {{ opacity }}</span>
+    <input type="range" min="0" max="1" step="0.1" [(ngModel)]="opacity" (ngModelChange)="onOpacityChange()">
+  </div>
+  <button class="save-btn" (click)="saveMapImage()" [disabled]="saveDisabled">Speichern</button>
 </div>
