@@ -1,0 +1,14 @@
+<div>
+  <input type="file" (change)="onFileSelected($event)" multiple>
+  <input type="range" min="0" max="1" step="0.1" [(ngModel)]="opacity" (ngModelChange)="onOpacityChange()">
+  <span>Opacity: {{opacity}}</span>
+  <button (click)="saveMapImage()">Save Image</button>
+</div>
+
+<br>
+
+<div class="map-container" id="map-container"
+  leaflet
+  [leafletOptions]="options"
+  (leafletMapReady)="onMapReady($event)">
+</div>
