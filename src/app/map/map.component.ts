@@ -12,14 +12,17 @@ export class MapComponent {
 
   opacity: number = 1;
   gpxColor: string = "red";
-  uploadedFiles: { file: File, track: Leaflet.Polyline }[] = [];
+  uploadedFiles: { file: File, track: Leaflet.Polyline, elevations: number[], distance: number, duration: number | null }[] = [];
   saveDisabled: boolean = true;
 
   // Export settings
   exportSettings = {
     format: 'png' as 'png' | 'jpeg',
     pixelRatio: 1 as 1 | 2 | 3,
-    quality: 0.92
+    quality: 0.92,
+    showElevation: false,
+    showDistance: true,
+    showDuration: true
   };
   showExportPanel: boolean = false;
   isExporting: boolean = false;
@@ -79,10 +82,20 @@ export class MapComponent {
         if (geojson?.features?.length > 0) {
           const feature = geojson.features[0];
           if (feature.geometry.type === 'LineString') {
-            const latlngs = feature.geometry.coordinates.map(c => Leaflet.latLng(c[1], c[0]));
+            const coords = feature.geometry.coordinates;
+            const latlngs = coords.map(c => Leaflet.latLng(c[1], c[0]));
+            const elevations = coords.map(c => c[2] || 0);
+            const distance = this.calculateDistance(coords);
+            const duration = this.extractDuration(feature);
             const track = Leaflet.polyline(latlngs, { color: this.gpxColor, opacity: this.opacity }).addTo(this.map);
-            this.uploadedFiles.push({ file, track });
+            this.uploadedFiles.push({ file, track, elevations, distance, duration });
             this.map.fitBounds(track.getBounds());
+            // Auto-disable elevation if multiple files
+            if (this.uploadedFiles.length !== 1) {
+              this.exportSettings.showElevation = false;
+            }
+            this.updateElevationProfile();
+            this.updateOverlays();
           }
         }
       };
@@ -97,6 +110,12 @@ export class MapComponent {
       this.map.removeLayer(entry.track);
       this.uploadedFiles.splice(index, 1);
       this.saveDisabled = this.uploadedFiles.length === 0;
+      // Auto-disable elevation if not exactly one file
+      if (this.uploadedFiles.length !== 1) {
+        this.exportSettings.showElevation = false;
+      }
+      this.updateElevationProfile();
+      this.updateOverlays();
     }
   }
 
@@ -115,11 +134,13 @@ export class MapComponent {
     if (this.saveDisabled || this.isExporting) return;
 
     this.isExporting = true;
+    const mapWrapper = document.getElementById('map-wrapper') as HTMLElement;
     const mapContainer = document.getElementById('map-container') as HTMLElement;
 
     // Store original state
     const originalWidth = mapContainer.style.width;
     const originalHeight = mapContainer.style.height;
+    const originalWrapperWidth = mapWrapper.style.width;
     const originalZoom = this.map.getZoom();
     const originalCenter = this.map.getCenter();
     const ratio = this.exportSettings.pixelRatio;
@@ -138,6 +159,7 @@ export class MapComponent {
       // Temporarily resize container and adjust zoom to keep same view
       if (ratio > 1) {
         const rect = mapContainer.getBoundingClientRect();
+        mapWrapper.style.width = `${rect.width * ratio}px`;
         mapContainer.style.width = `${rect.width * ratio}px`;
         mapContainer.style.height = `${rect.height * ratio}px`;
         this.map.invalidateSize();
@@ -156,12 +178,17 @@ export class MapComponent {
         cacheBust: true
       };
 
+      // Update elevation profile for export resolution
+      if (this.exportSettings.showElevation) {
+        this.updateElevationProfile();
+      }
+
       let dataUrl: string;
       if (this.exportSettings.format === 'jpeg') {
         options.quality = this.exportSettings.quality;
-        dataUrl = await htmlToImage.toJpeg(mapContainer, options);
+        dataUrl = await htmlToImage.toJpeg(mapWrapper, options);
       } else {
-        dataUrl = await htmlToImage.toPng(mapContainer, options);
+        dataUrl = await htmlToImage.toPng(mapWrapper, options);
       }
 
       const timestamp = new Date().toISOString().slice(0, 10);
@@ -173,10 +200,14 @@ export class MapComponent {
       console.error('Export failed:', error);
     } finally {
       // Restore original state
+      mapWrapper.style.width = originalWrapperWidth;
       mapContainer.style.width = originalWidth;
       mapContainer.style.height = originalHeight;
       this.map.invalidateSize();
       this.map.setView(originalCenter, originalZoom, { animate: false });
+      if (this.exportSettings.showElevation) {
+        this.updateElevationProfile();
+      }
       overlay.remove();
       this.isExporting = false;
     }
@@ -205,5 +236,197 @@ export class MapComponent {
     const width = Math.round(rect.width * this.exportSettings.pixelRatio);
     const height = Math.round(rect.height * this.exportSettings.pixelRatio);
     return `${width} x ${height}px`;
+  }
+
+  toggleElevationProfile() {
+    this.exportSettings.showElevation = !this.exportSettings.showElevation;
+    this.updateElevationProfile();
+  }
+
+  hasDuration(): boolean {
+    return this.uploadedFiles.some(f => f.duration !== null);
+  }
+
+  getTotalDistance(): number {
+    return this.uploadedFiles.reduce((sum, f) => sum + f.distance, 0);
+  }
+
+  getTotalDuration(): number | null {
+    const durations = this.uploadedFiles.filter(f => f.duration !== null).map(f => f.duration as number);
+    if (durations.length === 0) return null;
+    return durations.reduce((sum, d) => sum + d, 0);
+  }
+
+  updateOverlays() {
+    const durationEl = document.getElementById('duration-overlay');
+    const distanceEl = document.getElementById('distance-overlay');
+
+    if (durationEl) {
+      const totalDuration = this.getTotalDuration();
+      if (this.exportSettings.showDuration && totalDuration !== null && this.uploadedFiles.length > 0) {
+        durationEl.style.display = 'inline-block';
+        durationEl.textContent = this.formatDuration(totalDuration);
+      } else {
+        durationEl.style.display = 'none';
+      }
+    }
+
+    if (distanceEl) {
+      if (this.exportSettings.showDistance && this.uploadedFiles.length > 0) {
+        distanceEl.style.display = 'inline-block';
+        distanceEl.textContent = this.formatDistance(this.getTotalDistance());
+      } else {
+        distanceEl.style.display = 'none';
+      }
+    }
+  }
+
+  private calculateDistance(coords: number[][]): number {
+    let totalDistance = 0;
+    for (let i = 1; i < coords.length; i++) {
+      totalDistance += this.haversineDistance(
+        coords[i - 1][1], coords[i - 1][0],
+        coords[i][1], coords[i][0]
+      );
+    }
+    return totalDistance;
+  }
+
+  private haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+    const R = 6371; // Earth's radius in km
+    const dLat = this.toRad(lat2 - lat1);
+    const dLon = this.toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+              Math.cos(this.toRad(lat1)) * Math.cos(this.toRad(lat2)) *
+              Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+  }
+
+  private toRad(deg: number): number {
+    return deg * (Math.PI / 180);
+  }
+
+  private extractDuration(feature: any): number | null {
+    const times = feature.properties?.coordinateProperties?.times;
+    if (!times || times.length < 2) return null;
+    const start = new Date(times[0]).getTime();
+    const end = new Date(times[times.length - 1]).getTime();
+    if (isNaN(start) || isNaN(end)) return null;
+    return (end - start) / 1000; // Duration in seconds
+  }
+
+  formatDuration(seconds: number): string {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    if (h > 0) {
+      return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    }
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  }
+
+  formatDistance(km: number): string {
+    if (km < 1) {
+      return `${Math.round(km * 1000)} m`;
+    }
+    return `${km.toFixed(2)} km`;
+  }
+
+  updateElevationProfile() {
+    const container = document.getElementById('elevation-profile');
+    const mapContainer = document.getElementById('map-container');
+    if (!container || !mapContainer) return;
+
+    // Only show elevation profile for exactly one file
+    if (!this.exportSettings.showElevation || this.uploadedFiles.length !== 1) {
+      container.style.display = 'none';
+      return;
+    }
+
+    container.style.display = 'block';
+    const canvas = document.getElementById('elevation-canvas') as HTMLCanvasElement;
+    if (!canvas) return;
+
+    // Resize canvas to match map container width
+    const rect = mapContainer.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = 100;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Combine all elevation data
+    const allElevations = this.uploadedFiles.flatMap(f => f.elevations);
+    if (allElevations.length === 0) return;
+
+    const width = canvas.width;
+    const height = canvas.height;
+    const padding = { top: 10, bottom: 25, left: 45, right: 10 };
+    const chartWidth = width - padding.left - padding.right;
+    const chartHeight = height - padding.top - padding.bottom;
+
+    const minElev = Math.min(...allElevations);
+    const maxElev = Math.max(...allElevations);
+    const elevRange = maxElev - minElev || 1;
+
+    // Clear canvas
+    ctx.clearRect(0, 0, width, height);
+
+    // Semi-transparent background
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillRect(0, 0, width, height);
+
+    // Draw grid lines
+    ctx.strokeStyle = '#ddd';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = padding.top + (chartHeight / 4) * i;
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(width - padding.right, y);
+      ctx.stroke();
+    }
+
+    // Draw elevation labels
+    ctx.fillStyle = '#666';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'right';
+    for (let i = 0; i <= 4; i++) {
+      const elev = maxElev - (elevRange / 4) * i;
+      const y = padding.top + (chartHeight / 4) * i;
+      ctx.fillText(`${Math.round(elev)}m`, padding.left - 5, y + 4);
+    }
+
+    // Draw elevation profile
+    ctx.beginPath();
+    ctx.strokeStyle = this.gpxColor;
+    ctx.lineWidth = 2;
+
+    allElevations.forEach((elev, i) => {
+      const x = padding.left + (i / (allElevations.length - 1)) * chartWidth;
+      const y = padding.top + chartHeight - ((elev - minElev) / elevRange) * chartHeight;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Fill under the curve
+    ctx.lineTo(padding.left + chartWidth, padding.top + chartHeight);
+    ctx.lineTo(padding.left, padding.top + chartHeight);
+    ctx.closePath();
+    ctx.fillStyle = this.gpxColor.replace(')', ', 0.3)').replace('rgb', 'rgba');
+    if (!ctx.fillStyle.toString().includes('rgba')) {
+      ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
+    }
+    ctx.fill();
+
+    // Draw min/max labels
+    ctx.fillStyle = '#333';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`Min: ${Math.round(minElev)}m`, padding.left + 5, height - 5);
+    ctx.textAlign = 'right';
+    ctx.fillText(`Max: ${Math.round(maxElev)}m`, width - padding.right - 5, height - 5);
   }
 }

@@ -2,7 +2,16 @@
 
   <h1>GPX Plot</h1>
 
-  <div class="map-container" id="map-container" leaflet [leafletOptions]="options" (leafletMapReady)="onMapReady($event)"></div>
+  <div class="map-wrapper" id="map-wrapper">
+    <div class="map-container" id="map-container" leaflet [leafletOptions]="options" (leafletMapReady)="onMapReady($event)"></div>
+    <div id="stats-overlay" class="stats-overlay">
+      <span id="duration-overlay" class="stat-badge duration" style="display: none;"></span>
+      <span id="distance-overlay" class="stat-badge distance" style="display: none;"></span>
+    </div>
+    <div id="elevation-profile" class="elevation-profile" style="display: none;">
+      <canvas id="elevation-canvas" width="500" height="100"></canvas>
+    </div>
+  </div>
   
   <div class="file-upload">
     <label for="fileInput" class="custom-file-upload">
@@ -60,6 +69,38 @@
           <small>{{ preset.description }}</small>
         </button>
       </div>
+    </div>
+
+    <div class="setting-group">
+      <label class="checkbox-label" [class.disabled]="uploadedFiles.length !== 1">
+        <input type="checkbox"
+               [checked]="exportSettings.showElevation"
+               [disabled]="uploadedFiles.length !== 1"
+               (change)="toggleElevationProfile()">
+        Höhenprofil anzeigen
+        <span class="hint" *ngIf="uploadedFiles.length !== 1">(nur bei einer Datei)</span>
+      </label>
+    </div>
+
+    <div class="setting-group">
+      <label class="checkbox-label" [class.disabled]="uploadedFiles.length === 0">
+        <input type="checkbox"
+               [(ngModel)]="exportSettings.showDistance"
+               [disabled]="uploadedFiles.length === 0"
+               (ngModelChange)="updateOverlays()">
+        Distanz anzeigen
+      </label>
+    </div>
+
+    <div class="setting-group">
+      <label class="checkbox-label" [class.disabled]="uploadedFiles.length === 0 || !hasDuration()">
+        <input type="checkbox"
+               [(ngModel)]="exportSettings.showDuration"
+               [disabled]="uploadedFiles.length === 0 || !hasDuration()"
+               (ngModelChange)="updateOverlays()">
+        Dauer anzeigen
+        <span class="hint" *ngIf="uploadedFiles.length > 0 && !hasDuration()">(keine Zeitdaten)</span>
+      </label>
     </div>
 
     <div class="export-info">
