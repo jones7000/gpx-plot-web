@@ -117,3 +117,91 @@ input[type="file"] {
 .custom-file-upload:hover {
   background-color: #2980b9;
 }
+
+/* Export Settings Panel */
+.settings-toggle {
+  background-color: #95a5a6;
+  color: white;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.settings-toggle:hover {
+  background-color: #7f8c8d;
+}
+
+.export-settings {
+  background-color: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 15px;
+  margin-bottom: 15px;
+  text-align: left;
+}
+
+.setting-group {
+  margin-bottom: 15px;
+}
+
+.setting-group label {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 5px;
+  color: #555;
+}
+
+.setting-group select {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 14px;
+}
+
+/* Resolution Preset Buttons */
+.resolution-presets {
+  display: flex;
+  gap: 8px;
+}
+
+.resolution-presets button {
+  flex: 1;
+  padding: 10px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  transition: all 0.2s;
+}
+
+.resolution-presets button:hover {
+  border-color: #3498db;
+}
+
+.resolution-presets button.active {
+  background-color: #3498db;
+  color: white;
+  border-color: #3498db;
+}
+
+.resolution-presets button small {
+  display: block;
+  font-size: 10px;
+  opacity: 0.7;
+  margin-top: 3px;
+}
+
+/* Export Info */
+.export-info {
+  background: #f5f5f5;
+  padding: 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #666;
+}

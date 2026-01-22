@@ -15,6 +15,20 @@ export class MapComponent {
   uploadedFiles: { file: File, track: Leaflet.Polyline }[] = [];
   saveDisabled: boolean = true;
 
+  // Export settings
+  exportSettings = {
+    format: 'png' as 'png' | 'jpeg',
+    pixelRatio: 1 as 1 | 2 | 3,
+    quality: 0.92
+  };
+  showExportPanel: boolean = false;
+  isExporting: boolean = false;
+  resolutionPresets = [
+    { label: '1x', pixelRatio: 1 as 1 | 2 | 3, description: 'Standard' },
+    { label: '2x', pixelRatio: 2 as 1 | 2 | 3, description: 'High-DPI' },
+    { label: '3x', pixelRatio: 3 as 1 | 2 | 3, description: 'Ultra HD' }
+  ];
+
   map!: L.Map;
   selectedMapStyle: string = 'dark';
   mapLayers: { [key: string]: Leaflet.TileLayer } = {
@@ -98,17 +112,98 @@ export class MapComponent {
   }
 
   async saveMapImage(): Promise<void> {
-    if (this.saveDisabled) return;
-    const mapContainer = document.getElementById('map-container');
-    await htmlToImage.toPng(mapContainer, {
-      filter: node => !node.classList.contains('leaflet-control')
-    })
-    .then(dataUrl => {
+    if (this.saveDisabled || this.isExporting) return;
+
+    this.isExporting = true;
+    const mapContainer = document.getElementById('map-container') as HTMLElement;
+
+    // Store original state
+    const originalWidth = mapContainer.style.width;
+    const originalHeight = mapContainer.style.height;
+    const originalZoom = this.map.getZoom();
+    const originalCenter = this.map.getCenter();
+    const ratio = this.exportSettings.pixelRatio;
+
+    // Create loading overlay (fully opaque)
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:#fff;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;';
+    overlay.innerHTML = `
+      <div style="width:40px;height:40px;border:4px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:spin 1s linear infinite;"></div>
+      <p style="margin-top:15px;color:#555;font-size:16px;">Bild wird erstellt...</p>
+      <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
+    `;
+    document.body.appendChild(overlay);
+
+    try {
+      // Temporarily resize container and adjust zoom to keep same view
+      if (ratio > 1) {
+        const rect = mapContainer.getBoundingClientRect();
+        mapContainer.style.width = `${rect.width * ratio}px`;
+        mapContainer.style.height = `${rect.height * ratio}px`;
+        this.map.invalidateSize();
+
+        // Zoom in to compensate for larger viewport (log2 of ratio)
+        const zoomAdjust = Math.log2(ratio);
+        this.map.setView(originalCenter, originalZoom + zoomAdjust, { animate: false });
+
+        // Wait for tiles to load
+        await this.waitForTilesToLoad();
+      }
+
+      const options: any = {
+        filter: (node: any) => !node.classList?.contains('leaflet-control'),
+        pixelRatio: 1, // Capture at 1:1 since we already resized
+        cacheBust: true
+      };
+
+      let dataUrl: string;
+      if (this.exportSettings.format === 'jpeg') {
+        options.quality = this.exportSettings.quality;
+        dataUrl = await htmlToImage.toJpeg(mapContainer, options);
+      } else {
+        dataUrl = await htmlToImage.toPng(mapContainer, options);
+      }
+
+      const timestamp = new Date().toISOString().slice(0, 10);
       const link = document.createElement('a');
-      link.download = 'map.png';
+      link.download = `map-${timestamp}.${this.exportSettings.format}`;
       link.href = dataUrl;
       link.click();
-    })
-    .catch(error => console.error('Oops, something went wrong!', error));
+    } catch (error) {
+      console.error('Export failed:', error);
+    } finally {
+      // Restore original state
+      mapContainer.style.width = originalWidth;
+      mapContainer.style.height = originalHeight;
+      this.map.invalidateSize();
+      this.map.setView(originalCenter, originalZoom, { animate: false });
+      overlay.remove();
+      this.isExporting = false;
+    }
+  }
+
+  private waitForTilesToLoad(): Promise<void> {
+    return new Promise((resolve) => {
+      const checkLoading = () => {
+        const tilesLoading = document.querySelectorAll('.leaflet-tile-loading').length;
+        if (tilesLoading === 0) {
+          // Add small delay for rendering
+          setTimeout(resolve, 300);
+        } else {
+          setTimeout(checkLoading, 100);
+        }
+      };
+      // Initial delay to start tile loading
+      setTimeout(checkLoading, 200);
+    });
+  }
+
+  getEstimatedResolution(): string {
+    const mapContainer = document.getElementById('map-container');
+    if (!mapContainer) return '---';
+    const rect = mapContainer.getBoundingClientRect();
+    const width = Math.round(rect.width * this.exportSettings.pixelRatio);
+    const height = Math.round(rect.height * this.exportSettings.pixelRatio);
+    return `${width} x ${height}px`;
   }
 }
