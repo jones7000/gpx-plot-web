@@ -1,8 +1,10 @@
 import { GeoJSONSource, LngLatBounds, Map as MapLibreMap, NavigationControl, setWorkerUrl, StyleSpecification } from 'maplibre-gl';
+import { ElevatedTrackLayer } from './elevated-track-layer';
 
 export type Map3dStyle = 'satellite' | 'light' | 'dark';
 export interface Map3dView { lng: number; lat: number; zoom: number; }
-export type TrackCoordinates = [number, number][];
+/** [lng, lat] or [lng, lat, height in metres] for each point */
+export type TrackCoordinates = number[][];
 
 const TERRAIN_SOURCE = 'terrain';
 const TRACK_SOURCE = 'tracks';
@@ -43,18 +45,27 @@ export function tracksToGeoJson(tracks: TrackCoordinates[]): GeoJSON.FeatureColl
   };
 }
 
+/** Tracks can only be drawn at their recorded height if all of their points have one. */
+export function splitTracksByHeight(tracks: TrackCoordinates[], useHeight: boolean): { draped: TrackCoordinates[], elevated: TrackCoordinates[] } {
+  const elevated = useHeight ? tracks.filter(track => track.every(point => point.length >= 3)) : [];
+  return { draped: tracks.filter(track => !elevated.includes(track)), elevated };
+}
+
 /** The 3D map. It lives in its own file so that MapLibre is only loaded when 3D is first used. */
 export class Map3d {
   private readonly map: MapLibreMap;
   private style: Map3dStyle;
   private tracks: TrackCoordinates[];
   private opacity: number;
+  private useTrackHeight: boolean;
+  private elevatedLayer?: ElevatedTrackLayer;
   private originalPixelRatio: number | null = null;
 
-  constructor(container: HTMLElement, view: Map3dView, style: Map3dStyle, tracks: TrackCoordinates[], opacity: number, private readonly color: string) {
+  constructor(container: HTMLElement, view: Map3dView, style: Map3dStyle, tracks: TrackCoordinates[], opacity: number, private readonly color: string, useTrackHeight: boolean) {
     this.style = style;
     this.tracks = tracks;
     this.opacity = opacity;
+    this.useTrackHeight = useTrackHeight;
     this.map = new MapLibreMap({
       container,
       style: STYLES[style],
@@ -66,7 +77,8 @@ export class Map3d {
       // The export reads the canvas, which WebGL would otherwise clear after each frame
       canvasContextAttributes: { preserveDrawingBuffer: true }
     });
-    this.map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right');
+    this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
+    this.map.addControl(new NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
     // Fires again after each setStyle(), which drops everything added here
     this.map.on('style.load', () => this.addOverlays());
   }
@@ -78,18 +90,30 @@ export class Map3d {
 
   setTracks(tracks: TrackCoordinates[]) {
     this.tracks = tracks;
-    this.map.getSource<GeoJSONSource>(TRACK_SOURCE)?.setData(tracksToGeoJson(tracks));
+    this.updateTracks();
+  }
+
+  setUseTrackHeight(useTrackHeight: boolean) {
+    this.useTrackHeight = useTrackHeight;
+    this.updateTracks();
   }
 
   setOpacity(opacity: number) {
     this.opacity = opacity;
+    this.elevatedLayer?.setOpacity(opacity);
     if (this.map.getLayer(TRACK_LAYER)) {
       this.map.setPaintProperty(TRACK_LAYER, 'line-opacity', opacity);
     }
   }
 
+  private updateTracks() {
+    const { draped, elevated } = splitTracksByHeight(this.tracks, this.useTrackHeight);
+    this.map.getSource<GeoJSONSource>(TRACK_SOURCE)?.setData(tracksToGeoJson(draped));
+    this.elevatedLayer?.setTracks(elevated);
+  }
+
   fitCoordinates(coordinates: TrackCoordinates) {
-    const bounds = coordinates.reduce((b, coordinate) => b.extend(coordinate), new LngLatBounds());
+    const bounds = coordinates.reduce((b, [lng, lat]) => b.extend([lng, lat]), new LngLatBounds());
     this.map.fitBounds(bounds, { padding: 60, maxZoom: MAX_FIT_ZOOM, pitch: this.map.getPitch(), bearing: this.map.getBearing(), duration: 1000 });
   }
 
@@ -153,7 +177,8 @@ export class Map3d {
       }, firstLabel);
     }
 
-    this.map.addSource(TRACK_SOURCE, { type: 'geojson', data: tracksToGeoJson(this.tracks) });
+    const { draped, elevated } = splitTracksByHeight(this.tracks, this.useTrackHeight);
+    this.map.addSource(TRACK_SOURCE, { type: 'geojson', data: tracksToGeoJson(draped) });
     this.map.addLayer({
       id: TRACK_LAYER,
       type: 'line',
@@ -161,5 +186,7 @@ export class Map3d {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': this.color, 'line-width': 4, 'line-opacity': this.opacity }
     });
+    this.elevatedLayer = new ElevatedTrackLayer(elevated, TERRAIN_EXAGGERATION, this.color, this.opacity);
+    this.map.addLayer(this.elevatedLayer);
   }
 }

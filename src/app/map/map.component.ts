@@ -1,9 +1,29 @@
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, HostListener } from '@angular/core';
 import * as Leaflet from 'leaflet';
 import * as htmlToImage from 'html-to-image';
 import { gpx } from '@tmcw/togeojson';
 import { LocationResult, searchLocations } from './geocoding';
+import { AxisTick, distanceTicks, durationTicks } from './elevation-axis';
 import type { Map3d, Map3dStyle, Map3dView, TrackCoordinates } from './map3d';
+
+interface UploadedFile {
+  file: File;
+  /** Shows only the selected part of the recording, from trimStart to trimEnd */
+  track: Leaflet.Polyline;
+  coords: number[][];
+  elevations: number[];
+  times: string[] | undefined;
+  /** Kilometres from the first point, for each point */
+  distances: number[];
+  /** Seconds since the first point, for each point, if all of them have a time */
+  elapsed: number[] | null;
+  trimStart: number;
+  trimEnd: number;
+  /** Distance of the selected part */
+  distance: number;
+  /** Duration of the selected part */
+  duration: number | null;
+}
 
 @Component({
     selector: 'app-map',
@@ -16,7 +36,7 @@ export class MapComponent {
 
   opacity: number = 1;
   gpxColor: string = "red";
-  uploadedFiles: { file: File, track: Leaflet.Polyline, elevations: number[], distance: number, duration: number | null }[] = [];
+  uploadedFiles: UploadedFile[] = [];
   saveDisabled: boolean = true;
 
   // Export settings
@@ -24,9 +44,9 @@ export class MapComponent {
     format: 'png' as 'png' | 'jpeg',
     pixelRatio: 1 as 1 | 2 | 3,
     quality: 0.92,
-    showElevation: false,
-    showDistance: true,
-    showDuration: true
+    showElevation: true,
+    showDistance: false,
+    showDuration: false
   };
   panelOpen: boolean = true;
   showExportPanel: boolean = false;
@@ -46,6 +66,7 @@ export class MapComponent {
   isLoading3d: boolean = false;
   error3d: string | null = null;
   selected3dStyle: Map3dStyle = 'satellite';
+  useTrackHeight: boolean = false;
   private map3d?: Map3d;
 
   map!: L.Map;
@@ -157,11 +178,19 @@ export class MapComponent {
     this.map3d?.setStyle(this.selected3dStyle);
   }
 
+  onUseTrackHeightChange() {
+    this.map3d?.setUseTrackHeight(this.useTrackHeight);
+  }
+
+  hasTrackHeights(): boolean {
+    return this.uploadedFiles.some(entry => entry.coords.every(point => point.length >= 3));
+  }
+
   private async createMap3d(view: Map3dView): Promise<Map3d> {
     await this.loadMap3dStyles();
     const { Map3d } = await import('./map3d');
     const container = document.getElementById('map-3d-container') as HTMLElement;
-    return new Map3d(container, view, this.selected3dStyle, this.getTrackCoordinates(), this.opacity, this.gpxColor);
+    return new Map3d(container, view, this.selected3dStyle, this.getTrackCoordinates(), this.opacity, this.gpxColor, this.useTrackHeight);
   }
 
   private loadMap3dStyles(): Promise<void> {
@@ -175,7 +204,7 @@ export class MapComponent {
   }
 
   private getTrackCoordinates(): TrackCoordinates[] {
-    return this.uploadedFiles.map(entry => this.toCoordinates(entry.track));
+    return this.uploadedFiles.map(entry => entry.coords.slice(entry.trimStart, entry.trimEnd + 1));
   }
 
   private toCoordinates(track: Leaflet.Polyline): TrackCoordinates {
@@ -197,18 +226,17 @@ export class MapComponent {
             const coords = feature.geometry.coordinates;
             const latlngs = coords.map(c => Leaflet.latLng(c[1], c[0]));
             const elevations = coords.map(c => c[2] || 0);
-            const distance = this.calculateDistance(coords);
-            const duration = this.extractDuration(feature);
+            const distances = this.calculateDistances(coords);
+            const times = feature.properties?.['coordinateProperties']?.times as string[] | undefined;
+            const elapsed = this.calculateElapsed(times, coords.length);
+            const distance = distances[distances.length - 1];
+            const duration = this.calculateDuration(times);
             const track = Leaflet.polyline(latlngs, { color: this.gpxColor, opacity: this.opacity }).addTo(this.map);
-            this.uploadedFiles.push({ file, track, elevations, distance, duration });
+            this.uploadedFiles.push({ file, track, coords, elevations, times, distances, elapsed, trimStart: 0, trimEnd: coords.length - 1, distance, duration });
             this.map.fitBounds(track.getBounds());
             this.map3d?.setTracks(this.getTrackCoordinates());
             if (this.mapMode === '3d') {
               this.map3d?.fitCoordinates(this.toCoordinates(track));
-            }
-            // Auto-disable elevation if multiple files
-            if (this.uploadedFiles.length !== 1) {
-              this.exportSettings.showElevation = false;
             }
             this.updateElevationProfile();
             this.updateOverlays();
@@ -227,13 +255,55 @@ export class MapComponent {
       this.uploadedFiles.splice(index, 1);
       this.map3d?.setTracks(this.getTrackCoordinates());
       this.saveDisabled = this.uploadedFiles.length === 0;
-      // Auto-disable elevation if not exactly one file
-      if (this.uploadedFiles.length !== 1) {
-        this.exportSettings.showElevation = false;
-      }
       this.updateElevationProfile();
       this.updateOverlays();
     }
+  }
+
+  /** The file the elevation profile belongs to, as it's only shown for exactly one file */
+  get singleFile(): UploadedFile | null {
+    return this.uploadedFiles.length === 1 ? this.uploadedFiles[0] : null;
+  }
+
+  isTrimmed(entry: UploadedFile): boolean {
+    return entry.trimStart > 0 || entry.trimEnd < entry.coords.length - 1;
+  }
+
+  onTrimInput(entry: UploadedFile, edge: 'start' | 'end', event: Event) {
+    const input = event.target as HTMLInputElement;
+    const value = Number(input.value);
+    // The selection always keeps at least two points, so that there is still a line to draw
+    if (edge === 'start') {
+      entry.trimStart = Math.min(value, entry.trimEnd - 1);
+      input.value = String(entry.trimStart);
+    } else {
+      entry.trimEnd = Math.max(value, entry.trimStart + 1);
+      input.value = String(entry.trimEnd);
+    }
+    this.applyTrim(entry);
+  }
+
+  resetTrim(entry: UploadedFile) {
+    entry.trimStart = 0;
+    entry.trimEnd = entry.coords.length - 1;
+    this.applyTrim(entry);
+  }
+
+  private applyTrim(entry: UploadedFile) {
+    const coords = entry.coords.slice(entry.trimStart, entry.trimEnd + 1);
+    entry.track.setLatLngs(coords.map(c => Leaflet.latLng(c[1], c[0])));
+    entry.distance = entry.distances[entry.trimEnd] - entry.distances[entry.trimStart];
+    entry.duration = this.calculateDuration(this.getSelectedTimes(entry));
+    this.map3d?.setTracks(this.getTrackCoordinates());
+    this.updateElevationProfile();
+    this.updateOverlays();
+  }
+
+  private getSelectedTimes(entry: UploadedFile): string[] | undefined {
+    if (!this.isTrimmed(entry)) return entry.times;
+    // togeojson skips points without a time, in which case the times don't line up with the points
+    if (entry.times?.length !== entry.coords.length) return undefined;
+    return entry.times.slice(entry.trimStart, entry.trimEnd + 1);
   }
 
   clearFilesAndTracks() {
@@ -326,6 +396,7 @@ export class MapComponent {
       console.error('Export failed:', error);
     } finally {
       // Restore original state
+      this.isExporting = false;
       mapWrapper.style.width = originalWrapperWidth;
       mapWrapper.style.height = originalWrapperHeight;
       mapContainer.style.width = originalWidth;
@@ -337,13 +408,13 @@ export class MapComponent {
       }
       map3d?.finishExport();
       overlay.remove();
-      this.isExporting = false;
     }
   }
 
   private isExported(node: any): boolean {
     if (node.id === (this.mapMode === '3d' ? 'map-container' : 'map-3d-container')) return false;
     const classes = node.classList;
+    if (classes?.contains('elevation-trim')) return false;
     // The map credits stay in the image, as the map data licenses require them
     if (classes?.contains('leaflet-control-attribution') || classes?.contains('maplibregl-ctrl-attrib')) return true;
     return !classes?.contains('leaflet-control') && !classes?.contains('maplibregl-ctrl');
@@ -418,15 +489,23 @@ export class MapComponent {
     }
   }
 
-  private calculateDistance(coords: number[][]): number {
-    let totalDistance = 0;
+  private calculateDistances(coords: number[][]): number[] {
+    const distances = [0];
     for (let i = 1; i < coords.length; i++) {
-      totalDistance += this.haversineDistance(
+      distances.push(distances[i - 1] + this.haversineDistance(
         coords[i - 1][1], coords[i - 1][0],
         coords[i][1], coords[i][0]
-      );
+      ));
     }
-    return totalDistance;
+    return distances;
+  }
+
+  private calculateElapsed(times: string[] | undefined, pointCount: number): number[] | null {
+    // togeojson skips points without a time, in which case the times don't line up with the points
+    if (times?.length !== pointCount) return null;
+    const timestamps = times.map(time => new Date(time).getTime());
+    if (timestamps.some(isNaN)) return null;
+    return timestamps.map(timestamp => (timestamp - timestamps[0]) / 1000);
   }
 
   private haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -444,8 +523,7 @@ export class MapComponent {
     return deg * (Math.PI / 180);
   }
 
-  private extractDuration(feature: any): number | null {
-    const times = feature.properties?.coordinateProperties?.times;
+  private calculateDuration(times: string[] | undefined): number | null {
     if (!times || times.length < 2) return null;
     const start = new Date(times[0]).getTime();
     const end = new Date(times[times.length - 1]).getTime();
@@ -470,15 +548,18 @@ export class MapComponent {
     return `${km.toFixed(2)} km`;
   }
 
+  // The trim handles only line up with the chart while the canvas has the width of the window
+  @HostListener('window:resize')
   updateElevationProfile() {
     const container = document.getElementById('elevation-profile');
     const mapWrapper = document.getElementById('map-wrapper');
     if (!container || !mapWrapper) return;
 
     // Only show elevation profile for exactly one file
-    const showProfile = this.exportSettings.showElevation && this.uploadedFiles.length === 1;
+    const entry = this.singleFile;
+    const showProfile = this.exportSettings.showElevation && entry !== null;
     mapWrapper.classList.toggle('has-elevation', showProfile);
-    if (!showProfile) {
+    if (!entry || !showProfile) {
       container.style.display = 'none';
       return;
     }
@@ -490,18 +571,19 @@ export class MapComponent {
     // Resize canvas to match map width
     const rect = mapWrapper.getBoundingClientRect();
     canvas.width = rect.width;
-    canvas.height = 100;
+    canvas.height = 134;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Combine all elevation data
-    const allElevations = this.uploadedFiles.flatMap(f => f.elevations);
-    if (allElevations.length === 0) return;
+    // The whole track while choosing the selection, but only the selection in the image
+    const shown = (values: number[]) => this.isExporting ? values.slice(entry.trimStart, entry.trimEnd + 1) : values;
+    const selection = entry.elevations.slice(entry.trimStart, entry.trimEnd + 1);
+    const allElevations = shown(entry.elevations);
 
     const width = canvas.width;
     const height = canvas.height;
-    const padding = { top: 10, bottom: 25, left: 45, right: 10 };
+    const padding = { top: 10, bottom: 59, left: 45, right: 10 };
     const chartWidth = width - padding.left - padding.right;
     const chartHeight = height - padding.top - padding.bottom;
 
@@ -537,13 +619,27 @@ export class MapComponent {
       ctx.fillText(`${Math.round(elev)}m`, padding.left - 5, y + 4);
     }
 
+    const toX = (i: number) => padding.left + (i / (allElevations.length - 1)) * chartWidth;
+    const chartBottom = padding.top + chartHeight;
+    const maxTicks = Math.floor(chartWidth / 80);
+    const distanceAxis = distanceTicks(shown(entry.distances), maxTicks);
+
+    // Continue the distance markers up through the chart
+    ctx.strokeStyle = '#eee';
+    distanceAxis.forEach(tick => {
+      ctx.beginPath();
+      ctx.moveTo(toX(tick.position), padding.top);
+      ctx.lineTo(toX(tick.position), chartBottom);
+      ctx.stroke();
+    });
+
     // Draw elevation profile
     ctx.beginPath();
     ctx.strokeStyle = this.gpxColor;
     ctx.lineWidth = 2;
 
     allElevations.forEach((elev, i) => {
-      const x = padding.left + (i / (allElevations.length - 1)) * chartWidth;
+      const x = toX(i);
       const y = padding.top + chartHeight - ((elev - minElev) / elevRange) * chartHeight;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -560,12 +656,62 @@ export class MapComponent {
     }
     ctx.fill();
 
+    // Fade out what is outside the selection
+    if (!this.isExporting) {
+      const startX = toX(entry.trimStart);
+      const endX = toX(entry.trimEnd);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fillRect(padding.left, padding.top, startX - padding.left, chartHeight);
+      ctx.fillRect(endX, padding.top, width - padding.right - endX, chartHeight);
+    }
+
+    this.drawAxis(ctx, 'Distanz', chartBottom, distanceAxis, toX, padding.left, width - padding.right);
+    const durationAxis = entry.elapsed && durationTicks(shown(entry.elapsed), maxTicks);
+    this.drawAxis(ctx, 'Zeit', chartBottom + 19, durationAxis, toX, padding.left, width - padding.right);
+
     // Draw min/max labels
     ctx.fillStyle = '#333';
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`Min: ${Math.round(minElev)}m`, padding.left + 5, height - 5);
+    ctx.fillText(`Min: ${Math.round(Math.min(...selection))}m`, padding.left + 5, height - 5);
     ctx.textAlign = 'right';
-    ctx.fillText(`Max: ${Math.round(maxElev)}m`, width - padding.right - 5, height - 5);
+    ctx.fillText(`Max: ${Math.round(Math.max(...selection))}m`, width - padding.right - 5, height - 5);
+  }
+
+  private drawAxis(ctx: CanvasRenderingContext2D, title: string, y: number, ticks: AxisTick[] | null, toX: (position: number) => number, left: number, right: number) {
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#666';
+    ctx.strokeStyle = '#bbb';
+    ctx.lineWidth = 1;
+    ctx.textAlign = 'right';
+    ctx.fillText(title, left - 5, y + 15);
+
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    if (!ticks) {
+      ctx.fillText('keine Zeitdaten', left, y + 15);
+      return;
+    }
+
+    // Points are not evenly spaced in distance or time, so a tick can get too close to the one before it
+    let lastLabelEnd = -Infinity;
+    ticks.forEach(tick => {
+      const x = toX(tick.position);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + 4);
+      ctx.stroke();
+
+      const labelWidth = ctx.measureText(tick.label).width;
+      const labelStart = Math.min(x - labelWidth / 2, ctx.canvas.width - labelWidth - 2);
+      if (labelStart >= lastLabelEnd + 8) {
+        ctx.fillText(tick.label, labelStart, y + 15);
+        lastLabelEnd = labelStart + labelWidth;
+      }
+    });
   }
 }

@@ -20,5 +20,22 @@ body {
 
 .map-wrapper.has-elevation .leaflet-bottom,
 .map-wrapper.has-elevation .maplibregl-ctrl-bottom-right {
-  bottom: 100px;
+  bottom: 134px;
+}
+
+/* The compass is a separate control below the zoom buttons, centered under them */
+.map-wrapper .maplibregl-ctrl-top-right .maplibregl-ctrl-group:has(.maplibregl-ctrl-compass) {
+  margin-right: 6.5px;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.3);
+}
+
+.map-wrapper .maplibregl-ctrl-group button.maplibregl-ctrl-compass {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.map-wrapper .maplibregl-ctrl-group button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23dc2626' d='M18 6l4 12h-8z'/%3E%3Cpath fill='%239ca3af' d='M18 30l-4-12h8z'/%3E%3C/svg%3E");
 }

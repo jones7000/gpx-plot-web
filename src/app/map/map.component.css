@@ -52,13 +52,100 @@
   left: 0;
   right: 0;
   z-index: 1000;
-  pointer-events: none;
 }
 
 .elevation-profile canvas {
   display: block;
   width: 100%;
-  height: 100px;
+  height: 134px;
+}
+
+.elevation-trim {
+  position: absolute;
+  inset: 0;
+}
+
+/*
+ * Two range inputs on top of each other, of which only the handles react to the pointer.
+ * The center of a handle stops half a handle before the end of its input, so the inputs extend
+ * half a handle (10px) beyond the chart area that updateElevationProfile() draws: 45px from the
+ * left, 10px from the right, 10px from the top and 59px from the bottom of the canvas.
+ */
+input[type="range"].trim-handle {
+  position: absolute;
+  top: 10px;
+  left: 35px;
+  width: calc(100% - 35px);
+  height: 65px;
+  appearance: none;
+  background: none;
+  pointer-events: none;
+}
+
+/* Otherwise the handles could get stuck under each other at the end of the chart */
+input[type="range"].trim-handle.on-top {
+  z-index: 1;
+}
+
+.trim-handle::-webkit-slider-runnable-track {
+  height: 65px;
+  background: none;
+}
+
+.trim-handle::-moz-range-track {
+  height: 65px;
+  background: none;
+}
+
+.trim-handle::-webkit-slider-thumb {
+  width: 20px;
+  height: 65px;
+  appearance: none;
+  background:
+    linear-gradient(var(--accent), var(--accent)) center / 10px 24px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) center / 3px 100% no-repeat;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+
+.trim-handle::-moz-range-thumb {
+  width: 20px;
+  height: 65px;
+  border: none;
+  border-radius: 0;
+  background:
+    linear-gradient(var(--accent), var(--accent)) center / 10px 24px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) center / 3px 100% no-repeat;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+
+.trim-handle:focus-visible {
+  outline: none;
+}
+
+.trim-handle:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--accent-hover);
+}
+
+.trim-handle:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--accent-hover);
+}
+
+/* Sits between the min and max labels, where the handles can't cover it */
+.trim-reset {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 /* Panel */
@@ -77,6 +164,11 @@
   box-shadow: var(--shadow);
   backdrop-filter: blur(14px);
   color: var(--text);
+}
+
+/* Keeps the panel from covering the start handle in the elevation profile */
+.has-elevation ~ .panel {
+  max-height: calc(100dvh - 166px);
 }
 
 .panel-header {

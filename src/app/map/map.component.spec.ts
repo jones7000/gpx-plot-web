@@ -21,6 +21,20 @@ const TRACK_WITHOUT_TIME = `<?xml version="1.0" encoding="UTF-8"?>
   </trkseg></trk>
 </gpx>`;
 
+// Four points along the equator, one degree and one hour apart
+const LONG_TRACK = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk><name>long</name><trkseg>
+    <trkpt lat="0" lon="0"><ele>100</ele><time>2024-01-01T10:00:00Z</time></trkpt>
+    <trkpt lat="0" lon="1"><ele>200</ele><time>2024-01-01T11:00:00Z</time></trkpt>
+    <trkpt lat="0" lon="2"><ele>300</ele><time>2024-01-01T12:00:00Z</time></trkpt>
+    <trkpt lat="0" lon="3"><ele>400</ele><time>2024-01-01T13:00:00Z</time></trkpt>
+  </trkseg></trk>
+</gpx>`;
+
+// As above, but the second point has no time
+const LONG_TRACK_WITH_TIME_GAP = LONG_TRACK.replace('<time>2024-01-01T11:00:00Z</time>', '');
+
 describe('MapComponent', () => {
   let component: MapComponent;
   let fixture: ComponentFixture<MapComponent>;
@@ -101,11 +115,33 @@ describe('MapComponent', () => {
   });
 
   it('should show distance and duration overlays', async () => {
+    component.exportSettings.showDistance = true;
+    component.exportSettings.showDuration = true;
     await upload('timed.gpx', TRACK_WITH_TIME);
 
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector('#distance-overlay')?.textContent).toBe('111.19 km');
     expect(element.querySelector('#duration-overlay')?.textContent).toBe('1:00:00');
+  });
+
+  it('should show the elevation profile but no overlays by default', async () => {
+    await upload('timed.gpx', TRACK_WITH_TIME);
+
+    const element: HTMLElement = fixture.nativeElement;
+    expect((element.querySelector('#elevation-profile') as HTMLElement).style.display).toBe('block');
+    expect((element.querySelector('#distance-overlay') as HTMLElement).style.display).toBe('none');
+    expect((element.querySelector('#duration-overlay') as HTMLElement).style.display).toBe('none');
+  });
+
+  it('should know the distance and time at each point', async () => {
+    await upload('long.gpx', LONG_TRACK);
+    await upload('gap.gpx', LONG_TRACK_WITH_TIME_GAP);
+
+    const [timed, gap] = component.uploadedFiles;
+    expect(timed.distances.length).toBe(4);
+    expect(timed.distances[2]).toBeCloseTo(222.39, 1);
+    expect(timed.elapsed).toEqual([0, 3600, 7200, 10800]);
+    expect(gap.elapsed).toBeNull();
   });
 
   it('should report no duration for tracks without timestamps', async () => {
@@ -136,13 +172,15 @@ describe('MapComponent', () => {
   });
 
   it('should only allow the elevation profile for a single file', async () => {
+    const profile = () => (fixture.nativeElement.querySelector('#elevation-profile') as HTMLElement).style.display;
     await upload('a.gpx', TRACK_WITH_TIME);
-    component.toggleElevationProfile();
-    expect(component.exportSettings.showElevation).toBeTrue();
+    expect(profile()).toBe('block');
 
     await upload('b.gpx', TRACK_WITH_TIME);
+    expect(profile()).toBe('none');
 
-    expect(component.exportSettings.showElevation).toBeFalse();
+    component.removeFile(1);
+    expect(profile()).toBe('block');
   });
 
   it('should keep tracks when switching the map style', async () => {
@@ -164,11 +202,152 @@ describe('MapComponent', () => {
     expect(isLoading).toHaveBeenCalledTimes(3);
   });
 
+  describe('trimming', () => {
+    const handles = (): HTMLInputElement[] => Array.from(fixture.nativeElement.querySelectorAll('.trim-handle'));
+
+    function drag(handle: HTMLInputElement, value: number) {
+      handle.value = String(value);
+      handle.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    }
+
+    it('should select the whole track at first', async () => {
+      await upload('long.gpx', LONG_TRACK);
+
+      const [start, end] = handles();
+      expect(start.value).toBe('0');
+      expect(end.value).toBe('3');
+      expect(fixture.nativeElement.querySelector('.trim-reset')).toBeNull();
+    });
+
+    it('should cut the track and its statistics down to the selection', async () => {
+      component.exportSettings.showDistance = true;
+      component.exportSettings.showDuration = true;
+      await upload('long.gpx', LONG_TRACK);
+      const [start, end] = handles();
+
+      drag(start, 1);
+      drag(end, 2);
+
+      const entry = component.uploadedFiles[0];
+      expect((entry.track.getLatLngs() as L.LatLng[]).map(latlng => latlng.lng)).toEqual([1, 2]);
+      expect(entry.distance).toBeCloseTo(111.19, 1);
+      expect(entry.duration).toBe(3600);
+      const element: HTMLElement = fixture.nativeElement;
+      expect(element.querySelector('#distance-overlay')?.textContent).toBe('111.19 km');
+      expect(element.querySelector('#duration-overlay')?.textContent).toBe('1:00:00');
+    });
+
+    it('should keep the whole profile while choosing the selection', async () => {
+      await upload('long.gpx', LONG_TRACK);
+
+      drag(handles()[0], 2);
+
+      expect(component.uploadedFiles[0].elevations).toEqual([100, 200, 300, 400]);
+    });
+
+    it('should not let the handles cross', async () => {
+      await upload('long.gpx', LONG_TRACK);
+      const [start, end] = handles();
+
+      drag(end, 1);
+      drag(start, 3);
+      expect(start.value).toBe('0');
+      expect(component.uploadedFiles[0].trimStart).toBe(0);
+
+      drag(end, 0);
+      expect(end.value).toBe('1');
+      expect(component.uploadedFiles[0].trimEnd).toBe(1);
+      expect(component.uploadedFiles[0].track.getLatLngs().length).toBe(2);
+    });
+
+    it('should keep a handle reachable when both are at the end of the chart', async () => {
+      await upload('long.gpx', LONG_TRACK);
+      const [start] = handles();
+
+      drag(start, 2);
+
+      expect(start.classList.contains('on-top')).toBeTrue();
+    });
+
+    it('should restore the whole track on reset', async () => {
+      await upload('long.gpx', LONG_TRACK);
+      const [start, end] = handles();
+      drag(start, 1);
+      drag(end, 2);
+
+      (fixture.nativeElement.querySelector('.trim-reset') as HTMLElement).click();
+      fixture.detectChanges();
+
+      const entry = component.uploadedFiles[0];
+      expect(entry.track.getLatLngs().length).toBe(4);
+      expect(entry.distance).toBeCloseTo(333.58, 1);
+      expect(entry.duration).toBe(10800);
+      expect(start.value).toBe('0');
+      expect(end.value).toBe('3');
+      expect(fixture.nativeElement.querySelector('.trim-reset')).toBeNull();
+    });
+
+    it('should not guess the duration if not all points have a time', async () => {
+      await upload('gap.gpx', LONG_TRACK_WITH_TIME_GAP);
+      const entry = component.uploadedFiles[0];
+      expect(entry.duration).toBe(10800);
+
+      drag(handles()[0], 1);
+      expect(entry.duration).toBeNull();
+
+      component.resetTrim(entry);
+      expect(entry.duration).toBe(10800);
+    });
+
+    it('should keep the selection in the 3D map', async () => {
+      const map3d = jasmine.createSpyObj('Map3d', ['setTracks', 'fitCoordinates']);
+      spyOn(component as any, 'createMap3d').and.resolveTo(map3d);
+      await component.setMapMode('3d');
+      await upload('long.gpx', LONG_TRACK);
+
+      drag(handles()[0], 2);
+
+      expect(map3d.setTracks).toHaveBeenCalledWith([[[2, 0, 300], [3, 0, 400]]]);
+    });
+
+    it('should only offer the handles for a single file and keep the selection', async () => {
+      await upload('a.gpx', LONG_TRACK);
+      drag(handles()[0], 1);
+
+      await upload('b.gpx', LONG_TRACK);
+      expect(handles().length).toBe(0);
+      expect(component.uploadedFiles[0].track.getLatLngs().length).toBe(3);
+
+      component.removeFile(1);
+      fixture.detectChanges();
+      expect(handles()[0].value).toBe('1');
+    });
+
+    it('should not cover the handles with the panel', async () => {
+      await upload('long.gpx', LONG_TRACK);
+      component.showExportPanel = true;
+      fixture.detectChanges();
+
+      const element: HTMLElement = fixture.nativeElement;
+      const panel = element.querySelector('.panel')!.getBoundingClientRect();
+      const profile = element.querySelector('#elevation-profile')!.getBoundingClientRect();
+      expect(panel.bottom).toBeLessThanOrEqual(profile.top);
+    });
+
+    it('should leave the handles out of exports', () => {
+      const trim = document.createElement('div');
+      trim.classList.add('elevation-trim');
+
+      expect((component as any).isExported(trim)).toBeFalse();
+    });
+  });
+
   describe('3D mode', () => {
     let map3d: jasmine.SpyObj<any>;
 
     beforeEach(() => {
-      map3d = jasmine.createSpyObj('Map3d', ['getView', 'jumpTo', 'setStyle', 'setTracks', 'setOpacity', 'fitCoordinates', 'prepareExport', 'finishExport']);
+      map3d = jasmine.createSpyObj('Map3d', ['getView', 'jumpTo', 'setStyle', 'setTracks', 'setUseTrackHeight', 'setOpacity', 'fitCoordinates', 'prepareExport', 'finishExport']);
     });
 
     function fakeMap3d() {
@@ -232,7 +411,7 @@ describe('MapComponent', () => {
       await component.setMapMode('3d');
 
       await upload('timed.gpx', TRACK_WITH_TIME);
-      expect(map3d.setTracks).toHaveBeenCalledWith([[[0, 0], [1, 0]]]);
+      expect(map3d.setTracks).toHaveBeenCalledWith([[[0, 0, 100], [1, 0, 200]]]);
       expect(map3d.fitCoordinates).toHaveBeenCalledWith([[0, 0], [1, 0]]);
 
       component.opacity = 0.5;
@@ -241,6 +420,37 @@ describe('MapComponent', () => {
 
       component.removeFile(0);
       expect(map3d.setTracks).toHaveBeenCalledWith([]);
+    });
+
+    it('should only offer the track height in 3D and leave it off by default', async () => {
+      const checkbox = (): HTMLInputElement | null => fixture.nativeElement.querySelector('#useTrackHeight');
+      fakeMap3d();
+      expect(checkbox()).toBeNull();
+
+      await component.setMapMode('3d');
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(component.useTrackHeight).toBeFalse();
+      expect(checkbox()?.checked).toBeFalse();
+    });
+
+    it('should pass the track height setting to the 3D map', async () => {
+      fakeMap3d();
+      await component.setMapMode('3d');
+
+      component.useTrackHeight = true;
+      component.onUseTrackHeightChange();
+
+      expect(map3d.setUseTrackHeight).toHaveBeenCalledWith(true);
+    });
+
+    it('should only allow the track height if a track has heights', async () => {
+      await upload('untimed.gpx', TRACK_WITHOUT_TIME);
+      expect(component.hasTrackHeights()).toBeFalse();
+
+      await upload('timed.gpx', TRACK_WITH_TIME);
+      expect(component.hasTrackHeights()).toBeTrue();
     });
 
     it('should move the 3D map to a found location', async () => {

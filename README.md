@@ -6,11 +6,12 @@ A single-page web app that plots GPX tracks on an interactive map and exports th
 
 - Full-screen [Leaflet](https://leafletjs.com/) map with a collapsible control panel in the top left corner
 - Switch between a 2D map and a 3D map with real terrain that you can pan, zoom, rotate and tilt
+- In 3D, optionally draw tracks at the height recorded in the GPX file instead of on the terrain
 - Search for a location by name
 - Load one or more GPX files and draw them as tracks on the map
 - Choose from five map styles in 2D and three in 3D, and adjust the track opacity
-- Show total distance and duration as overlays on the map
-- Show an elevation profile when exactly one file is loaded
+- Optionally show total distance and duration as overlays on the map
+- Show an elevation profile with distance and time axes when exactly one file is loaded, and cut the track down to a section by dragging the handles in the profile
 - Export the current map view with its overlays as PNG or JPEG at 1x, 2x or 3x the window size
 
 The user interface is in German.
@@ -90,6 +91,7 @@ The build output is a static site. Serve the contents of `dist/gpx-plot/browser`
 | --- | --- |
 | `src/app/map/` | `MapComponent`, which holds the app's logic: GPX parsing, statistics, the elevation profile and image export |
 | `src/app/map/map3d.ts` | The 3D map, loaded only when 3D is first opened |
+| `src/app/map/elevated-track-layer.ts` | WebGL layer of the 3D map that draws tracks at their recorded height |
 | `src/app/app.module.ts` | Root module |
 | `flake.nix` | Nix package, app, development shell and checks |
 

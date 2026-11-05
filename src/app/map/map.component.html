@@ -7,7 +7,21 @@
     <span id="distance-overlay" class="stat-badge distance" style="display: none;"></span>
   </div>
   <div id="elevation-profile" class="elevation-profile" style="display: none;">
-    <canvas id="elevation-canvas" width="500" height="100"></canvas>
+    <canvas id="elevation-canvas" width="500" height="134"></canvas>
+    @if (singleFile; as entry) {
+      <div class="elevation-trim">
+        <input type="range" class="trim-handle" aria-label="Start des Ausschnitts"
+          [class.on-top]="entry.trimStart > (entry.coords.length - 1) / 2"
+          min="0" [max]="entry.coords.length - 1" [value]="entry.trimStart"
+          (input)="onTrimInput(entry, 'start', $event)">
+        <input type="range" class="trim-handle" aria-label="Ende des Ausschnitts"
+          min="0" [max]="entry.coords.length - 1" [value]="entry.trimEnd"
+          (input)="onTrimInput(entry, 'end', $event)">
+        @if (isTrimmed(entry)) {
+          <button class="trim-reset" (click)="resetTrim(entry)">Zurücksetzen</button>
+        }
+      </div>
+    }
   </div>
 </div>
 
@@ -91,6 +105,18 @@
       <label for="opacity">Opacity: {{ opacity }}</label>
       <input type="range" id="opacity" min="0" max="1" step="0.1" [(ngModel)]="opacity" (ngModelChange)="onOpacityChange()">
     </div>
+    @if (mapMode === '3d') {
+      <label class="checkbox-label" [class.disabled]="!hasTrackHeights()">
+        <input type="checkbox" id="useTrackHeight"
+          [(ngModel)]="useTrackHeight"
+          [disabled]="!hasTrackHeights()"
+          (ngModelChange)="onUseTrackHeightChange()">
+        Strecke in GPX-Höhe zeichnen
+        @if (uploadedFiles.length > 0 && !hasTrackHeights()) {
+          <span class="hint">(keine Höhendaten)</span>
+        }
+      </label>
+    }
 
     <button class="settings-toggle" [attr.aria-expanded]="showExportPanel" (click)="showExportPanel = !showExportPanel">
       {{ showExportPanel ? 'Einstellungen ausblenden' : 'Export-Einstellungen' }}
