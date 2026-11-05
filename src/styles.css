@@ -12,11 +12,13 @@ body {
   font-size: 16px;
 }
 
-/* Leaflet creates its controls outside Angular's style encapsulation */
-.leaflet-top.leaflet-right {
+/* Leaflet and MapLibre create their controls outside Angular's style encapsulation */
+.leaflet-top.leaflet-right,
+.map-wrapper .maplibregl-ctrl-top-right {
   top: 54px;
 }
 
-.map-wrapper.has-elevation .leaflet-bottom {
+.map-wrapper.has-elevation .leaflet-bottom,
+.map-wrapper.has-elevation .maplibregl-ctrl-bottom-right {
   bottom: 100px;
 }

@@ -21,6 +21,11 @@
   background-color: #e5e7eb;
 }
 
+.map-3d-container {
+  position: absolute;
+  inset: 0;
+}
+
 .stats-overlay {
   position: absolute;
   top: 16px;
@@ -107,6 +112,98 @@ h1 {
 }
 
 /* Controls */
+.mode-switch {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(31, 41, 55, 0.08);
+}
+
+.mode-switch button {
+  flex: 1;
+  padding: 6px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mode-switch button.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.mode-error {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.panel-body > .hint {
+  margin: -6px 0 0;
+}
+
+.location-search form {
+  display: flex;
+  gap: 6px;
+}
+
+.location-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.location-search form button {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.location-search form button:disabled {
+  background: #cbd5e1;
+  cursor: not-allowed;
+}
+
+.location-results {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.location-results button {
+  width: 100%;
+  padding: 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+}
+
+.location-results button:hover {
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.location-search .hint {
+  margin: 6px 0 0;
+}
+
 input[type="file"] {
   display: none;
 }

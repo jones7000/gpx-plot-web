@@ -1,12 +1,14 @@
 # GPX Plot Web
 
-A single-page web app that plots GPX tracks on an interactive map and exports the result as an image. GPX files are read and processed in the browser and are not uploaded anywhere. Only the map tiles are loaded from external providers.
+A single-page web app that plots GPX tracks on an interactive map and exports the result as an image. GPX files are read and processed in the browser and are not uploaded anywhere. Map tiles are loaded from external providers, and location searches are sent to Nominatim.
 
 ## Features
 
 - Full-screen [Leaflet](https://leafletjs.com/) map with a collapsible control panel in the top left corner
+- Switch between a 2D map and a 3D map with real terrain that you can pan, zoom, rotate and tilt
+- Search for a location by name
 - Load one or more GPX files and draw them as tracks on the map
-- Choose from five map styles and adjust the track opacity
+- Choose from five map styles in 2D and three in 3D, and adjust the track opacity
 - Show total distance and duration as overlays on the map
 - Show an elevation profile when exactly one file is loaded
 - Export the current map view with its overlays as PNG or JPEG at 1x, 2x or 3x the window size
@@ -59,10 +61,27 @@ The build output is a static site. Serve the contents of `dist/gpx-plot/browser`
 | Path | Contents |
 | --- | --- |
 | `src/app/map/` | `MapComponent`, which holds the app's logic: GPX parsing, statistics, the elevation profile and image export |
+| `src/app/map/map3d.ts` | The 3D map, loaded only when 3D is first opened |
 | `src/app/app.module.ts` | Root module |
 | `flake.nix` | Nix package, app, development shell and checks |
 
-The app is built with Angular 22, Leaflet through `@bluehalo/ngx-leaflet`, `@tmcw/togeojson` for GPX parsing and `html-to-image` for the export.
+The app is built with Angular 22, Leaflet through `@bluehalo/ngx-leaflet` for 2D, MapLibre GL JS for 3D, `@tmcw/togeojson` for GPX parsing and `html-to-image` for the export.
+
+## Map data
+
+No service needs an API key.
+
+| Data | Source | Used in |
+| --- | --- | --- |
+| Terrain | [Mapterhorn](https://mapterhorn.com/) | 3D |
+| Light and dark vector maps | [OpenFreeMap](https://openfreemap.org/) | 3D |
+| Satellite imagery | Esri World Imagery | 2D and 3D |
+| Other maps | OpenStreetMap, OpenTopoMap, CARTO | 2D |
+| Location search | [Nominatim](https://nominatim.org/) | 2D and 3D |
+
+Check Esri's terms of use before publishing the app or images made with its imagery, as its license for use outside Esri products is unclear.
+
+The public Nominatim service allows one request per second for an app across all its users, and doesn't allow searching while typing. See its [usage policy](https://operations.osmfoundation.org/policies/nominatim/) before publishing the app with many users.
 
 ## Maintenance
 
@@ -85,8 +104,4 @@ Nix only sees files known to Git, so run `git add` on new files before using the
 
 ## Known issues
 
-- The **Dunkel** map style shows "API KEY REQUIRED" watermarks because the CARTO tile URL now requires an API key.
-
-## To Do
-
-- [ ] add 3d map (mapbox)
+- In 2D, the **Dunkel** map style shows "API KEY REQUIRED" watermarks because the CARTO tile URL now requires an API key. The 3D style isn't affected.

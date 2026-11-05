@@ -2,6 +2,8 @@ import { Component, ChangeDetectionStrategy } from '@angular/core';
 import * as Leaflet from 'leaflet';
 import * as htmlToImage from 'html-to-image';
 import { gpx } from '@tmcw/togeojson';
+import { LocationResult, searchLocations } from './geocoding';
+import type { Map3d, Map3dStyle, Map3dView, TrackCoordinates } from './map3d';
 
 @Component({
     selector: 'app-map',
@@ -34,6 +36,17 @@ export class MapComponent {
     { label: '2x', pixelRatio: 2 as 1 | 2 | 3, description: 'High-DPI' },
     { label: '3x', pixelRatio: 3 as 1 | 2 | 3, description: 'Ultra HD' }
   ];
+
+  locationQuery: string = '';
+  locationResults: LocationResult[] = [];
+  locationMessage: string | null = null;
+  isSearching: boolean = false;
+
+  mapMode: '2d' | '3d' = '2d';
+  isLoading3d: boolean = false;
+  error3d: string | null = null;
+  selected3dStyle: Map3dStyle = 'satellite';
+  private map3d?: Map3d;
 
   map!: L.Map;
   selectedMapStyle: string = 'light';
@@ -76,6 +89,99 @@ export class MapComponent {
     }
   }
 
+  async setMapMode(mode: '2d' | '3d'): Promise<void> {
+    if (mode === this.mapMode || this.isLoading3d) return;
+
+    if (mode === '2d') {
+      // MapLibre's tiles are twice as large as Leaflet's, so its zoom levels are one lower
+      const view = this.map3d!.getView();
+      this.map.setView([view.lat, view.lng], Math.round(view.zoom + 1), { animate: false });
+      this.mapMode = '2d';
+      return;
+    }
+
+    const center = this.map.getCenter();
+    const view: Map3dView = { lng: center.lng, lat: center.lat, zoom: this.map.getZoom() - 1 };
+    this.error3d = null;
+    if (this.map3d) {
+      this.map3d.jumpTo(view);
+    } else {
+      this.isLoading3d = true;
+      try {
+        this.map3d = await this.createMap3d(view);
+      } catch (error) {
+        console.error('3D map failed:', error);
+        this.error3d = '3D-Karte konnte nicht geladen werden. Unterstützt der Browser WebGL?';
+        return;
+      } finally {
+        this.isLoading3d = false;
+      }
+    }
+    this.mapMode = '3d';
+  }
+
+  async searchLocation(): Promise<void> {
+    const query = this.locationQuery.trim();
+    if (!query || this.isSearching) return;
+
+    this.isSearching = true;
+    this.locationMessage = null;
+    this.locationResults = [];
+    try {
+      const results = await searchLocations(query);
+      if (results.length === 1) {
+        this.goToLocation(results[0]);
+      } else if (results.length > 1) {
+        this.locationResults = results;
+      } else {
+        this.locationMessage = 'Kein Ort gefunden.';
+      }
+    } catch (error) {
+      console.error('Location search failed:', error);
+      this.locationMessage = 'Die Suche ist gerade nicht verfügbar.';
+    } finally {
+      this.isSearching = false;
+    }
+  }
+
+  goToLocation(location: LocationResult) {
+    this.locationResults = [];
+    if (this.mapMode === '3d') {
+      this.map3d?.fitCoordinates([[location.west, location.south], [location.east, location.north]]);
+    } else {
+      this.map.fitBounds([[location.south, location.west], [location.north, location.east]], { maxZoom: 16 });
+    }
+  }
+
+  switchMapStyle3d() {
+    this.map3d?.setStyle(this.selected3dStyle);
+  }
+
+  private async createMap3d(view: Map3dView): Promise<Map3d> {
+    await this.loadMap3dStyles();
+    const { Map3d } = await import('./map3d');
+    const container = document.getElementById('map-3d-container') as HTMLElement;
+    return new Map3d(container, view, this.selected3dStyle, this.getTrackCoordinates(), this.opacity, this.gpxColor);
+  }
+
+  private loadMap3dStyles(): Promise<void> {
+    return new Promise(resolve => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'maplibre-gl.css';
+      link.onload = link.onerror = () => resolve();
+      document.head.appendChild(link);
+    });
+  }
+
+  private getTrackCoordinates(): TrackCoordinates[] {
+    return this.uploadedFiles.map(entry => this.toCoordinates(entry.track));
+  }
+
+  private toCoordinates(track: Leaflet.Polyline): TrackCoordinates {
+    return (track.getLatLngs() as Leaflet.LatLng[]).map(latlng => [latlng.lng, latlng.lat]);
+  }
+
   onFileSelected(event: any) {
     const files = Array.from(event.target.files) as File[];
     this.saveDisabled = files.length === 0;
@@ -96,6 +202,10 @@ export class MapComponent {
             const track = Leaflet.polyline(latlngs, { color: this.gpxColor, opacity: this.opacity }).addTo(this.map);
             this.uploadedFiles.push({ file, track, elevations, distance, duration });
             this.map.fitBounds(track.getBounds());
+            this.map3d?.setTracks(this.getTrackCoordinates());
+            if (this.mapMode === '3d') {
+              this.map3d?.fitCoordinates(this.toCoordinates(track));
+            }
             // Auto-disable elevation if multiple files
             if (this.uploadedFiles.length !== 1) {
               this.exportSettings.showElevation = false;
@@ -115,6 +225,7 @@ export class MapComponent {
     if (entry) {
       this.map.removeLayer(entry.track);
       this.uploadedFiles.splice(index, 1);
+      this.map3d?.setTracks(this.getTrackCoordinates());
       this.saveDisabled = this.uploadedFiles.length === 0;
       // Auto-disable elevation if not exactly one file
       if (this.uploadedFiles.length !== 1) {
@@ -128,12 +239,14 @@ export class MapComponent {
   clearFilesAndTracks() {
     this.uploadedFiles.forEach(entry => this.map.removeLayer(entry.track));
     this.uploadedFiles = [];
+    this.map3d?.setTracks([]);
     (document.getElementById('fileInput') as HTMLInputElement).value = '';
     this.saveDisabled = true;
   }
 
   onOpacityChange() {
     this.uploadedFiles.forEach(entry => entry.track.setStyle({ opacity: this.opacity }));
+    this.map3d?.setOpacity(this.opacity);
   }
 
   async saveMapImage(): Promise<void> {
@@ -151,6 +264,7 @@ export class MapComponent {
     const originalZoom = this.map.getZoom();
     const originalCenter = this.map.getCenter();
     const ratio = this.exportSettings.pixelRatio;
+    const map3d = this.mapMode === '3d' ? this.map3d : undefined;
 
     // Create loading overlay (fully opaque)
     const overlay = document.createElement('div');
@@ -164,7 +278,7 @@ export class MapComponent {
 
     try {
       // Temporarily resize container and adjust zoom to keep same view
-      if (ratio > 1) {
+      if (ratio > 1 && !map3d) {
         const rect = mapContainer.getBoundingClientRect();
         mapWrapper.style.width = `${rect.width * ratio}px`;
         mapWrapper.style.height = `${rect.height * ratio}px`;
@@ -178,11 +292,15 @@ export class MapComponent {
       }
 
       // Wait for tiles to load
-      await this.waitForTilesToLoad();
+      if (map3d) {
+        await map3d.prepareExport(ratio);
+      } else {
+        await this.waitForTilesToLoad();
+      }
 
       const options: any = {
-        filter: (node: any) => !node.classList?.contains('leaflet-control'),
-        pixelRatio: 1, // Capture at 1:1 since we already resized
+        filter: (node: any) => this.isExported(node),
+        pixelRatio: map3d ? ratio : 1, // In 2D capture at 1:1 since we already resized
         cacheBust: true
       };
 
@@ -217,9 +335,18 @@ export class MapComponent {
       if (this.exportSettings.showElevation) {
         this.updateElevationProfile();
       }
+      map3d?.finishExport();
       overlay.remove();
       this.isExporting = false;
     }
+  }
+
+  private isExported(node: any): boolean {
+    if (node.id === (this.mapMode === '3d' ? 'map-container' : 'map-3d-container')) return false;
+    const classes = node.classList;
+    // The map credits stay in the image, as the map data licenses require them
+    if (classes?.contains('leaflet-control-attribution') || classes?.contains('maplibregl-ctrl-attrib')) return true;
+    return !classes?.contains('leaflet-control') && !classes?.contains('maplibregl-ctrl');
   }
 
   private waitForTilesToLoad(): Promise<void> {
@@ -240,9 +367,9 @@ export class MapComponent {
   }
 
   getEstimatedResolution(): string {
-    const mapContainer = document.getElementById('map-container');
-    if (!mapContainer) return '---';
-    const rect = mapContainer.getBoundingClientRect();
+    const mapWrapper = document.getElementById('map-wrapper');
+    if (!mapWrapper) return '---';
+    const rect = mapWrapper.getBoundingClientRect();
     const width = Math.round(rect.width * this.exportSettings.pixelRatio);
     const height = Math.round(rect.height * this.exportSettings.pixelRatio);
     return `${width} x ${height}px`;
@@ -345,12 +472,12 @@ export class MapComponent {
 
   updateElevationProfile() {
     const container = document.getElementById('elevation-profile');
-    const mapContainer = document.getElementById('map-container');
-    if (!container || !mapContainer) return;
+    const mapWrapper = document.getElementById('map-wrapper');
+    if (!container || !mapWrapper) return;
 
     // Only show elevation profile for exactly one file
     const showProfile = this.exportSettings.showElevation && this.uploadedFiles.length === 1;
-    document.getElementById('map-wrapper')?.classList.toggle('has-elevation', showProfile);
+    mapWrapper.classList.toggle('has-elevation', showProfile);
     if (!showProfile) {
       container.style.display = 'none';
       return;
@@ -360,8 +487,8 @@ export class MapComponent {
     const canvas = document.getElementById('elevation-canvas') as HTMLCanvasElement;
     if (!canvas) return;
 
-    // Resize canvas to match map container width
-    const rect = mapContainer.getBoundingClientRect();
+    // Resize canvas to match map width
+    const rect = mapWrapper.getBoundingClientRect();
     canvas.width = rect.width;
     canvas.height = 100;
 

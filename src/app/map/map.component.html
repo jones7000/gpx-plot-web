@@ -1,5 +1,7 @@
 <div class="map-wrapper" id="map-wrapper">
-  <div class="map-container" id="map-container" leaflet [leafletOptions]="options" (leafletMapReady)="onMapReady($event)"></div>
+  <div class="map-container" id="map-container" leaflet [leafletOptions]="options" (leafletMapReady)="onMapReady($event)"
+    [style.visibility]="mapMode === '2d' ? 'visible' : 'hidden'"></div>
+  <div class="map-3d-container" id="map-3d-container" [style.visibility]="mapMode === '3d' ? 'visible' : 'hidden'"></div>
   <div id="stats-overlay" class="stats-overlay">
     <span id="duration-overlay" class="stat-badge duration" style="display: none;"></span>
     <span id="distance-overlay" class="stat-badge distance" style="display: none;"></span>
@@ -21,6 +23,35 @@
   </header>
 
   <div class="panel-body" [hidden]="!panelOpen">
+    <div class="mode-switch" role="group" aria-label="Kartenansicht">
+      <button [class.active]="mapMode === '2d'" [attr.aria-pressed]="mapMode === '2d'" (click)="setMapMode('2d')">2D</button>
+      <button [class.active]="mapMode === '3d'" [attr.aria-pressed]="mapMode === '3d'" [disabled]="isLoading3d" (click)="setMapMode('3d')">
+        {{ isLoading3d ? 'Lädt...' : '3D' }}
+      </button>
+    </div>
+    @if (error3d) {
+      <p class="mode-error" role="alert">{{ error3d }}</p>
+    }
+    @if (mapMode === '3d') {
+      <p class="hint">Rechte Maustaste oder Strg + Ziehen: drehen und neigen</p>
+    }
+    <div class="location-search">
+      <form (ngSubmit)="searchLocation()">
+        <input type="search" name="locationQuery" placeholder="Ort suchen" aria-label="Ort suchen" [(ngModel)]="locationQuery">
+        <button type="submit" [disabled]="isSearching || !locationQuery.trim()">{{ isSearching ? '...' : 'Suchen' }}</button>
+      </form>
+      @if (locationMessage) {
+        <p class="hint" role="status">{{ locationMessage }}</p>
+      }
+      @if (locationResults.length > 0) {
+        <ul class="location-results">
+          @for (location of locationResults; track location) {
+            <li><button (click)="goToLocation(location)">{{ location.name }}</button></li>
+          }
+        </ul>
+      }
+      <p class="hint">Suche: © OpenStreetMap-Mitwirkende</p>
+    </div>
     <div class="file-upload">
       <label for="fileInput" class="custom-file-upload">
         Datei auswählen
@@ -40,13 +71,21 @@
     </div>
     <div class="setting-group">
       <label for="mapStyle">Kartenstil</label>
-      <select id="mapStyle" [(ngModel)]="selectedMapStyle" (change)="switchMapStyle()">
-        <option value="light">Hell</option>
-        <option value="dark">Dunkel</option>
-        <option value="satellite">Satellit</option>
-        <option value="satellitelite">Satellit lite</option>
-        <option value="streets">Straßen</option>
-      </select>
+      @if (mapMode === '2d') {
+        <select id="mapStyle" [(ngModel)]="selectedMapStyle" (change)="switchMapStyle()">
+          <option value="light">Hell</option>
+          <option value="dark">Dunkel</option>
+          <option value="satellite">Satellit</option>
+          <option value="satellitelite">Satellit lite</option>
+          <option value="streets">Straßen</option>
+        </select>
+      } @else {
+        <select id="mapStyle" [(ngModel)]="selected3dStyle" (change)="switchMapStyle3d()">
+          <option value="satellite">Satellit</option>
+          <option value="light">Hell</option>
+          <option value="dark">Dunkel</option>
+        </select>
+      }
     </div>
     <div class="setting-group">
       <label for="opacity">Opacity: {{ opacity }}</label>

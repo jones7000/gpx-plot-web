@@ -22,6 +22,7 @@
     "@types/leaflet": "^1.9.22",
     "html-to-image": "^1.11.13",
     "leaflet": "^1.9.4",
+    "maplibre-gl": "^6.16.0",
     "rxjs": "~7.8.2",
     "tslib": "^2.9.1",
     "zone.js": "~0.16.3"
