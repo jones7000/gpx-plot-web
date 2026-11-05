@@ -42,6 +42,34 @@ npm start
 
 The dev server runs on <http://localhost:4200/> and reloads when source files change.
 
+### Testing on a phone
+
+Your phone must be on the same network as your computer. Guest Wi-Fi networks often block this.
+
+1. Start the dev server so that it accepts connections from the network. It prints the address to open under `Network:`.
+
+   ```sh
+   npm start -- --host 0.0.0.0
+   ```
+
+2. On NixOS, temporarily open port 4200 in the firewall. Replace `wlp2s0` with your network interface, which `ip route get 1.1.1.1` shows after `dev`.
+
+   ```sh
+   sudo iptables -I nixos-fw -i wlp2s0 -p tcp --dport 4200 -j nixos-fw-accept
+   ```
+
+   This applies to NixOS's default iptables firewall, not to `networking.nftables.enable = true`.
+
+3. Open the `Network:` address on your phone, for example `http://192.168.130.184:4200/`.
+
+4. When you're done, stop the dev server and close the port again:
+
+   ```sh
+   sudo iptables -D nixos-fw -i wlp2s0 -p tcp --dport 4200 -j nixos-fw-accept
+   ```
+
+If you forget to close the port, the rule stays active until the firewall is reloaded or the computer restarts. While it's open, anyone on the network can reach the dev server.
+
 ## Commands
 
 | Command | Description |
