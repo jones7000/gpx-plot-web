@@ -1,15 +1,19 @@
 import { TestBed } from '@angular/core/testing';
-import { RouterTestingModule } from '@angular/router/testing';
+import { FormsModule } from '@angular/forms';
+import { LeafletModule } from '@bluehalo/ngx-leaflet';
 import { AppComponent } from './app.component';
+import { MapComponent } from './map/map.component';
 
 describe('AppComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [
-        RouterTestingModule
+        FormsModule,
+        LeafletModule
       ],
       declarations: [
-        AppComponent
+        AppComponent,
+        MapComponent
       ],
     }).compileComponents();
   });
@@ -26,10 +30,11 @@ describe('AppComponent', () => {
     expect(app.title).toEqual('gpx-plot');
   });
 
-  it('should render title', () => {
+  it('should render the map component', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('.content span')?.textContent).toContain('gpx-plot app is running!');
+    expect(compiled.querySelector('app-map h1')?.textContent).toContain('GPX Plot');
+    expect(compiled.querySelector('app-map .leaflet-container')).toBeTruthy();
   });
 });
