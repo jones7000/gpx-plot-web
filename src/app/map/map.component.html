@@ -2,21 +2,23 @@
   <div class="map-container" id="map-container" leaflet [leafletOptions]="options" (leafletMapReady)="onMapReady($event)"
     [style.visibility]="mapMode === '2d' ? 'visible' : 'hidden'"></div>
   <div class="map-3d-container" id="map-3d-container" [style.visibility]="mapMode === '3d' ? 'visible' : 'hidden'"></div>
-  <div id="stats-overlay" class="stats-overlay">
-    <span id="duration-overlay" class="stat-badge duration" style="display: none;"></span>
-    <span id="distance-overlay" class="stat-badge distance" style="display: none;"></span>
-  </div>
   <div id="elevation-profile" class="elevation-profile" style="display: none;">
     <canvas id="elevation-canvas" width="500" height="134"></canvas>
     @if (singleFile; as entry) {
-      <div class="elevation-trim">
+      <div class="elevation-trim" (pointermove)="onProfilePointerMove($event)" (pointerleave)="clearHoveredPoint()"
+        (pointerdown)="onProfilePointerDown($event)" (click)="onProfileClick($event)">
         <input type="range" class="trim-handle" aria-label="Start des Ausschnitts"
-          [class.on-top]="entry.trimStart > (entry.coords.length - 1) / 2"
-          min="0" [max]="entry.coords.length - 1" [value]="entry.trimStart"
-          (input)="onTrimInput(entry, 'start', $event)">
+          [class.on-top]="isInSecondHalf(entry, entry.trimStart)"
+          min="0" step="any" [max]="getTrackLength(entry)" [value]="entry.distances[entry.trimStart]"
+          (input)="onTrimInput(entry, 'start', $event)" (keydown)="onTrimKeydown(entry, 'start', $event)">
         <input type="range" class="trim-handle" aria-label="Ende des Ausschnitts"
-          min="0" [max]="entry.coords.length - 1" [value]="entry.trimEnd"
-          (input)="onTrimInput(entry, 'end', $event)">
+          min="0" step="any" [max]="getTrackLength(entry)" [value]="entry.distances[entry.trimEnd]"
+          (input)="onTrimInput(entry, 'end', $event)" (keydown)="onTrimKeydown(entry, 'end', $event)">
+        @if (hoveredPoint !== null) {
+          <div class="elevation-cursor" [style.left]="getCursorLeft(entry, hoveredPoint)">
+            <span class="elevation-cursor-label" [class.flipped]="isInSecondHalf(entry, hoveredPoint)">{{ getCursorLabel(entry, hoveredPoint) }}</span>
+          </div>
+        }
         @if (isTrimmed(entry)) {
           <button class="trim-reset" (click)="resetTrim(entry)">Zurücksetzen</button>
         }
@@ -26,15 +28,15 @@
 </div>
 
 <aside class="panel">
-  <header class="panel-header">
-    <h1>GPX Plot</h1>
+  <h1 class="panel-header">
     <button class="panel-toggle"
       [attr.aria-expanded]="panelOpen"
-      [attr.aria-label]="panelOpen ? 'Menü einklappen' : 'Menü ausklappen'"
+      [attr.aria-label]="panelOpen ? 'GPX Plot, Menü einklappen' : 'GPX Plot, Menü ausklappen'"
       (click)="panelOpen = !panelOpen">
-      {{ panelOpen ? '▴' : '▾' }}
+      <span>GPX Plot</span>
+      <span class="panel-arrow" aria-hidden="true">{{ panelOpen ? '▴' : '▾' }}</span>
     </button>
-  </header>
+  </h1>
 
   <div class="panel-body" [hidden]="!panelOpen">
     <div class="mode-switch" role="group" aria-label="Kartenansicht">
@@ -47,7 +49,8 @@
       <p class="mode-error" role="alert">{{ error3d }}</p>
     }
     @if (mapMode === '3d') {
-      <p class="hint">Rechte Maustaste oder Strg + Ziehen: drehen und neigen</p>
+      <p class="hint hint-mouse">Rechte Maustaste oder Strg + Ziehen: drehen und neigen</p>
+      <p class="hint hint-touch">Mit zwei Fingern drehen und neigen</p>
     }
     <div class="location-search">
       <form (ngSubmit)="searchLocation()">
@@ -74,12 +77,28 @@
       @if (uploadedFiles.length > 0) {
         <ul class="file-list">
           @for (file of uploadedFiles; track file; let i = $index) {
-            <li>
+            <li [class.track-hidden]="!file.visible">
+              <input type="color" class="track-color" [attr.aria-label]="'Farbe von ' + file.file.name"
+                [value]="file.color" (input)="onTrackColorInput(file, $event)">
               <span class="file-name">{{ file.file.name }}</span>
+              <button class="visibility-btn" [attr.aria-label]="file.visible ? 'Strecke ausblenden' : 'Strecke einblenden'"
+                [title]="file.visible ? 'Strecke ausblenden' : 'Strecke einblenden'"
+                [attr.aria-pressed]="!file.visible" (click)="toggleTrackVisibility(file)">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                  @if (!file.visible) {
+                    <path d="M4 4l16 16"/>
+                  }
+                </svg>
+              </button>
               <button class="remove-btn" aria-label="Datei entfernen" (click)="removeFile(i)">✕</button>
             </li>
           }
         </ul>
+      }
+      @for (error of fileErrors; track $index) {
+        <p class="file-error" role="alert">{{ error }}</p>
       }
       <!--<button class="clear-btn" (click)="clearFilesAndTracks()" [disabled]="uploadedFiles.length === 0">Alle löschen</button>-->
     </div>
@@ -117,6 +136,14 @@
         }
       </label>
     }
+    @if (isSatelliteStyle()) {
+      <label class="checkbox-label">
+        <input type="checkbox" id="showSatelliteLabels"
+          [(ngModel)]="showSatelliteLabels"
+          (ngModelChange)="onShowSatelliteLabelsChange()">
+        Straßen und Beschriftungen anzeigen
+      </label>
+    }
 
     <button class="settings-toggle" [attr.aria-expanded]="showExportPanel" (click)="showExportPanel = !showExportPanel">
       {{ showExportPanel ? 'Einstellungen ausblenden' : 'Export-Einstellungen' }}
@@ -150,31 +177,14 @@
             }
           </div>
         </div>
-        <label class="checkbox-label" [class.disabled]="uploadedFiles.length !== 1">
+        <label class="checkbox-label" [class.disabled]="!singleFile">
           <input type="checkbox"
             [checked]="exportSettings.showElevation"
-            [disabled]="uploadedFiles.length !== 1"
+            [disabled]="!singleFile"
             (change)="toggleElevationProfile()">
           Höhenprofil anzeigen
-          @if (uploadedFiles.length !== 1) {
-            <span class="hint">(nur bei einer Datei)</span>
-          }
-        </label>
-        <label class="checkbox-label" [class.disabled]="uploadedFiles.length === 0">
-          <input type="checkbox"
-            [(ngModel)]="exportSettings.showDistance"
-            [disabled]="uploadedFiles.length === 0"
-            (ngModelChange)="updateOverlays()">
-          Distanz anzeigen
-        </label>
-        <label class="checkbox-label" [class.disabled]="uploadedFiles.length === 0 || !hasDuration()">
-          <input type="checkbox"
-            [(ngModel)]="exportSettings.showDuration"
-            [disabled]="uploadedFiles.length === 0 || !hasDuration()"
-            (ngModelChange)="updateOverlays()">
-          Dauer anzeigen
-          @if (uploadedFiles.length > 0 && !hasDuration()) {
-            <span class="hint">(keine Zeitdaten)</span>
+          @if (!singleFile) {
+            <span class="hint">(nur bei einer sichtbaren Strecke)</span>
           }
         </label>
         <div class="export-info">

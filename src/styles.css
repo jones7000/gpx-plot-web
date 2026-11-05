@@ -12,10 +12,18 @@ body {
   font-size: 16px;
 }
 
-/* Leaflet and MapLibre create their controls outside Angular's style encapsulation */
-.leaflet-top.leaflet-right,
-.map-wrapper .maplibregl-ctrl-top-right {
-  top: 54px;
+/*
+ * Leaflet and MapLibre create their controls outside Angular's style encapsulation.
+ * The controls are as far from the edges of the screen as the panel.
+ */
+.map-wrapper .leaflet-top.leaflet-right .leaflet-control-zoom,
+.map-wrapper .maplibregl-ctrl-top-right .maplibregl-ctrl-group:first-child {
+  margin-top: 16px;
+  margin-right: 16px;
+}
+
+.map-wrapper .maplibregl-ctrl-top-right .maplibregl-ctrl-group:not(:first-child) {
+  margin-right: 16px;
 }
 
 .map-wrapper.has-elevation .leaflet-bottom,
@@ -25,7 +33,7 @@ body {
 
 /* The compass is a separate control below the zoom buttons, centered under them */
 .map-wrapper .maplibregl-ctrl-top-right .maplibregl-ctrl-group:has(.maplibregl-ctrl-compass) {
-  margin-right: 6.5px;
+  margin-right: 12.5px;
   border-radius: 50%;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.3);
 }
@@ -38,4 +46,29 @@ body {
 
 .map-wrapper .maplibregl-ctrl-group button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23dc2626' d='M18 6l4 12h-8z'/%3E%3Cpath fill='%239ca3af' d='M18 30l-4-12h8z'/%3E%3C/svg%3E");
+}
+
+/* The buttons for fingers match Leaflet's, and the compass is now as wide as the zoom buttons */
+@media (pointer: coarse) {
+  .map-wrapper .maplibregl-ctrl-group button {
+    width: 36px;
+    height: 36px;
+  }
+
+  .map-wrapper .maplibregl-ctrl-top-right .maplibregl-ctrl-group:has(.maplibregl-ctrl-compass) {
+    margin-right: 16px;
+  }
+}
+
+/* Keeps the map credits, which the licenses require, from taking up a lot of a small screen */
+@media (max-width: 600px) {
+  .map-wrapper .leaflet-control-attribution,
+  .map-wrapper .maplibregl-ctrl-attrib {
+    font-size: 9px;
+    line-height: 1.2;
+  }
+
+  .map-wrapper .maplibregl-ctrl-attrib-inner {
+    padding: 0 2px;
+  }
 }

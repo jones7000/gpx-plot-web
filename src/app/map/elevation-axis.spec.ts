@@ -1,6 +1,55 @@
-import { distanceTicks, durationTicks } from './elevation-axis';
+import { distanceFraction, distanceTicks, durationTicks, nearestPoint, pointAtFraction } from './elevation-axis';
 
 const labels = (ticks: { label: string }[]) => ticks.map(tick => tick.label);
+
+describe('distanceFraction', () => {
+  it('should place points by their distance, not their index', () => {
+    expect(distanceFraction([0, 1, 10], 1)).toBe(0.1);
+    expect(distanceFraction([0, 1, 10], 2)).toBe(1);
+  });
+
+  it('should interpolate between two points', () => {
+    expect(distanceFraction([0, 1, 10], 1.5)).toBe(0.55);
+  });
+
+  it('should count from the first point', () => {
+    expect(distanceFraction([5, 6, 15], 1)).toBe(0.1);
+  });
+
+  it('should spread out the points of a track without a distance', () => {
+    expect(distanceFraction([3, 3, 3], 1)).toBe(0.5);
+  });
+});
+
+describe('nearestPoint', () => {
+  it('should find the closest point on either side', () => {
+    expect(nearestPoint([0, 1, 10], 0.4)).toBe(0);
+    expect(nearestPoint([0, 1, 10], 0.6)).toBe(1);
+    expect(nearestPoint([0, 1, 10], 5)).toBe(1);
+    expect(nearestPoint([0, 1, 10], 6)).toBe(2);
+  });
+
+  it('should stay within the track', () => {
+    expect(nearestPoint([0, 1, 10], -1)).toBe(0);
+    expect(nearestPoint([0, 1, 10], 11)).toBe(2);
+  });
+
+  it('should find the first of several points in the same place', () => {
+    expect(nearestPoint([0, 2, 2, 2, 5], 2)).toBe(1);
+    expect(nearestPoint([0, 2, 2, 2, 5], 2.1)).toBe(1);
+  });
+});
+
+describe('pointAtFraction', () => {
+  it('should be the inverse of distanceFraction', () => {
+    expect(pointAtFraction([0, 1, 10], 0.1)).toBe(1);
+    expect(pointAtFraction([0, 1, 10], 1)).toBe(2);
+  });
+
+  it('should spread out the points of a track without a distance', () => {
+    expect(pointAtFraction([3, 3, 3], 0.5)).toBe(1);
+  });
+});
 
 describe('distanceTicks', () => {
   it('should use round steps that fit the available space', () => {

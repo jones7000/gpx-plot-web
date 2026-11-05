@@ -26,26 +26,6 @@
   inset: 0;
 }
 
-.stats-overlay {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  z-index: 1000;
-  display: flex;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.stat-badge {
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.3);
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
-}
-
 .elevation-profile {
   position: absolute;
   bottom: 0;
@@ -63,13 +43,17 @@
 .elevation-trim {
   position: absolute;
   inset: 0;
+  cursor: pointer;
+  /* Otherwise the browser would take over a finger moving across the chart */
+  touch-action: none;
 }
 
 /*
  * Two range inputs on top of each other, of which only the handles react to the pointer.
  * The center of a handle stops half a handle before the end of its input, so the inputs extend
  * half a handle (10px) beyond the chart area that updateElevationProfile() draws: 45px from the
- * left, 10px from the right, 10px from the top and 59px from the bottom of the canvas.
+ * left, 10px from the right, 10px from the top and 59px from the bottom of the canvas
+ * (PROFILE_PADDING).
  */
 input[type="range"].trim-handle {
   position: absolute;
@@ -132,6 +116,34 @@ input[type="range"].trim-handle.on-top {
   outline: 2px solid var(--accent-hover);
 }
 
+/* Spans the chart area like the trim handles, whose thumbs have to stay reachable through it */
+.elevation-cursor {
+  position: absolute;
+  top: 10px;
+  width: 2px;
+  height: 65px;
+  margin-left: -1px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+.elevation-cursor-label {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--text);
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.elevation-cursor-label.flipped {
+  right: 6px;
+  left: auto;
+}
+
 /* Sits between the min and max labels, where the handles can't cover it */
 .trim-reset {
   position: absolute;
@@ -155,7 +167,8 @@ input[type="range"].trim-handle.on-top {
   left: 16px;
   z-index: 1100;
   box-sizing: border-box;
-  width: min(320px, calc(100vw - 32px));
+  /* On a small screen, this leaves room for the zoom buttons and the compass on its right */
+  width: min(320px, calc(100vw - 76px));
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   padding: 12px 16px;
@@ -171,19 +184,54 @@ input[type="range"].trim-handle.on-top {
   max-height: calc(100dvh - 166px);
 }
 
+/* Reaches over the padding of the panel, so that all of the title bar is the button */
 .panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-h1 {
-  margin: 0;
+  margin: -12px -16px;
   font-size: 18px;
   font-weight: 700;
 }
 
-.panel-toggle,
+.panel-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 16px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.panel-arrow {
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.visibility-btn {
+  display: flex;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.visibility-btn:hover {
+  color: var(--text);
+}
+
+.track-hidden .file-name,
+.track-hidden .track-color {
+  opacity: 0.45;
+}
+
 .remove-btn {
   border: none;
   background: none;
@@ -196,7 +244,7 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin-top: 12px;
+  margin-top: 24px;
 }
 
 .panel-body[hidden] {
@@ -356,14 +404,47 @@ input[type="file"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 4px 0;
 }
 
 .file-name {
+  flex: 1;
   overflow: hidden;
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+input[type="color"].track-color {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.track-color::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+.track-color::-webkit-color-swatch {
+  border: none;
+  border-radius: 3px;
+}
+
+.track-color::-moz-color-swatch {
+  border: none;
+  border-radius: 3px;
+}
+
+.file-error {
+  margin: 8px 0 0;
+  color: #b91c1c;
+  font-size: 12px;
 }
 
 .setting-group > label {
@@ -445,4 +526,76 @@ input[type="range"] {
 .export-info {
   color: var(--muted);
   font-size: 12px;
+}
+
+.hint-touch {
+  display: none;
+}
+
+/*
+ * For fingers. The handles get wider, which changes how far their inputs have to reach beyond the
+ * chart area, as half a handle is now 16px (see above).
+ */
+@media (pointer: coarse) {
+  input[type="range"].trim-handle {
+    left: 29px;
+    width: calc(100% - 23px);
+  }
+
+  .trim-handle::-webkit-slider-thumb {
+    width: 32px;
+  }
+
+  .trim-handle::-moz-range-thumb {
+    width: 32px;
+  }
+
+  .hint-mouse {
+    display: none;
+  }
+
+  .hint-touch {
+    display: block;
+  }
+
+  .visibility-btn,
+  .remove-btn {
+    padding: 10px;
+  }
+
+  .file-list {
+    max-height: 170px;
+  }
+
+  .file-list li {
+    gap: 2px;
+    padding: 0;
+  }
+
+  input[type="color"].track-color {
+    width: 32px;
+    height: 32px;
+    margin-right: 6px;
+  }
+
+  .mode-switch button,
+  .resolution-presets button {
+    min-height: 40px;
+  }
+
+  .checkbox-label {
+    min-height: 36px;
+  }
+
+  .checkbox-label input {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* iOS zooms in on focusing anything with smaller text */
+  .location-search input,
+  .location-search form button,
+  select {
+    font-size: 16px;
+  }
 }

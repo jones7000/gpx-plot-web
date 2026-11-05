@@ -10,8 +10,9 @@ A single-page web app that plots GPX tracks on an interactive map and exports th
 - Search for a location by name
 - Load one or more GPX files and draw them as tracks on the map
 - Choose from five map styles in 2D and three in 3D, and adjust the track opacity
-- Optionally show total distance and duration as overlays on the map
-- Show an elevation profile with distance and time axes when exactly one file is loaded, and cut the track down to a section by dragging the handles in the profile
+- Choose a color for each track, and hide or show each track
+- Show an elevation profile with distance and time axes when exactly one track is visible, and cut the track down to a section by dragging the handles in the profile
+- Hover over the elevation profile or the track to see the same position in both, and click the profile to center the map there
 - Export the current map view with its overlays as PNG or JPEG at 1x, 2x or 3x the window size
 
 The user interface is in German.
@@ -106,10 +107,11 @@ No service needs an API key.
 | Terrain | [Mapterhorn](https://mapterhorn.com/) | 3D |
 | Light and dark vector maps | [OpenFreeMap](https://openfreemap.org/) | 3D |
 | Satellite imagery | Esri World Imagery | 2D and 3D |
+| Roads and labels on satellite imagery | Esri World Transportation, Esri World Boundaries and Places | 2D and 3D |
 | Other maps | OpenStreetMap, OpenTopoMap, CARTO | 2D |
 | Location search | [Nominatim](https://nominatim.org/) | 2D and 3D |
 
-Check Esri's terms of use before publishing the app or images made with its imagery, as its license for use outside Esri products is unclear.
+Check Esri's terms of use before publishing the app or images made with its layers, as its license for use outside Esri products is unclear.
 
 The public Nominatim service allows one request per second for an app across all its users, and doesn't allow searching while typing. See its [usage policy](https://operations.osmfoundation.org/policies/nominatim/) before publishing the app with many users.
 

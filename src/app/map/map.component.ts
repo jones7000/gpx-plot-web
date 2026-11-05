@@ -1,28 +1,41 @@
-import { Component, ChangeDetectionStrategy, HostListener } from '@angular/core';
+import { Component, ChangeDetectionStrategy, HostListener, NgZone } from '@angular/core';
 import * as Leaflet from 'leaflet';
 import * as htmlToImage from 'html-to-image';
 import { gpx } from '@tmcw/togeojson';
 import { LocationResult, searchLocations } from './geocoding';
-import { AxisTick, distanceTicks, durationTicks } from './elevation-axis';
-import type { Map3d, Map3dStyle, Map3dView, TrackCoordinates } from './map3d';
+import { AxisTick, distanceFraction, distanceTicks, durationTicks, nearestPoint, pointAtFraction } from './elevation-axis';
+import { readFirstTrack } from './gpx-track';
+import { closestToLocation, TRACK_HOVER_TOLERANCE } from './track-hover';
+import type { Map3d, Map3dStyle, Map3dView, Track3d, TrackCoordinates } from './map3d';
+
+/** Where the chart lies within the canvas of the elevation profile */
+const PROFILE_PADDING = { top: 10, bottom: 59, left: 45, right: 10 };
+const PROFILE_HEIGHT = 134;
+
+/** The same width up to which the styles treat a screen as small */
+const SMALL_SCREEN_WIDTH = 600;
+
+const ESRI_REFERENCE_ATTRIBUTION = 'Esri, HERE, Garmin, &copy; OpenStreetMap Contributors';
+
+/** What new tracks get, in this order. These stand out on both aerial imagery and light maps. */
+const TRACK_COLORS = ['#ff0000', '#2563eb', '#f97316', '#e11d9b', '#06b6d4', '#facc15'];
 
 interface UploadedFile {
   file: File;
   /** Shows only the selected part of the recording, from trimStart to trimEnd */
   track: Leaflet.Polyline;
+  /** As #rrggbb, the only format that a color input takes */
+  color: string;
+  /** A hidden track stays loaded, but is on neither map, in the elevation profile or in the image */
+  visible: boolean;
   coords: number[][];
   elevations: number[];
-  times: string[] | undefined;
   /** Kilometres from the first point, for each point */
   distances: number[];
   /** Seconds since the first point, for each point, if all of them have a time */
   elapsed: number[] | null;
   trimStart: number;
   trimEnd: number;
-  /** Distance of the selected part */
-  distance: number;
-  /** Duration of the selected part */
-  duration: number | null;
 }
 
 @Component({
@@ -34,9 +47,12 @@ interface UploadedFile {
 })
 export class MapComponent {
 
+  constructor(private readonly zone: NgZone) {}
+
   opacity: number = 1;
-  gpxColor: string = "red";
   uploadedFiles: UploadedFile[] = [];
+  /** What went wrong with the files selected last */
+  fileErrors: string[] = [];
   saveDisabled: boolean = true;
 
   // Export settings
@@ -44,11 +60,10 @@ export class MapComponent {
     format: 'png' as 'png' | 'jpeg',
     pixelRatio: 1 as 1 | 2 | 3,
     quality: 0.92,
-    showElevation: true,
-    showDistance: false,
-    showDuration: false
+    showElevation: true
   };
-  panelOpen: boolean = true;
+  /** On a small screen, the open panel would cover most of the map */
+  panelOpen: boolean = window.innerWidth > SMALL_SCREEN_WIDTH;
   showExportPanel: boolean = false;
   isExporting: boolean = false;
   resolutionPresets = [
@@ -67,7 +82,20 @@ export class MapComponent {
   error3d: string | null = null;
   selected3dStyle: Map3dStyle = 'satellite';
   useTrackHeight: boolean = false;
+  showSatelliteLabels: boolean = false;
   private map3d?: Map3d;
+
+  /** The point of the single file that the pointer is at in the elevation profile */
+  hoveredPoint: number | null = null;
+  private pressedProfileBackground = false;
+  private readonly hoverMarker = Leaflet.circleMarker([0, 0], {
+    radius: 6,
+    color: '#1f2937',
+    weight: 2,
+    fillColor: '#fff',
+    fillOpacity: 1,
+    interactive: false
+  });
 
   map!: L.Map;
   selectedMapStyle: string = 'light';
@@ -88,6 +116,15 @@ export class MapComponent {
       attribution: '&copy; Esri & Contributors'
     }),
   };
+  /** Transparent layers on top of the satellite imagery, in this order */
+  satelliteLabelLayers: Leaflet.TileLayer[] = [
+    Leaflet.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {
+      attribution: ESRI_REFERENCE_ATTRIBUTION
+    }),
+    Leaflet.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+      attribution: ESRI_REFERENCE_ATTRIBUTION
+    }),
+  ];
   options = {
     layers: [this.mapLayers[this.selectedMapStyle]],
     zoom: 10,
@@ -99,15 +136,58 @@ export class MapComponent {
     this.map = map;
     // The default top left position is taken by the panel
     Leaflet.control.zoom({ position: 'topright' }).addTo(map);
+    map.on('mousemove', event => this.onMapMouseMove(event));
+    map.on('mouseout', () => this.onTrackHover(null));
+  }
+
+  private onMapMouseMove(event: Leaflet.LeafletMouseEvent) {
+    const entry = this.singleFile;
+    // Leaflet's types leave out moving(), which tells whether the map is being dragged right now
+    if (!entry || (this.map.dragging as Leaflet.Handler & { moving(): boolean }).moving()) return;
+
+    const closest = closestToLocation(entry.coords.slice(entry.trimStart, entry.trimEnd + 1), event.latlng.lng, event.latlng.lat);
+    const isNear = closest && this.map.latLngToContainerPoint([closest.y, closest.x]).distanceTo(event.containerPoint) <= TRACK_HOVER_TOLERANCE;
+    this.onTrackHover(isNear ? closest.index : null);
+  }
+
+  /** Moves the cursor in the elevation profile, for a point within the selection */
+  private onTrackHover(selectionIndex: number | null) {
+    const entry = this.singleFile;
+    if (!entry || !this.exportSettings.showElevation || this.isExporting) return;
+
+    const index = selectionIndex === null ? null : entry.trimStart + selectionIndex;
+    if (index === this.hoveredPoint) return;
+    // Leaflet runs outside of Angular, which wouldn't notice the change otherwise
+    this.zone.run(() => this.setHoveredPoint(index));
   }
 
   switchMapStyle() {
     if (this.map) {
-      const currentTracks = this.uploadedFiles.map(entry => entry.track);
+      const currentTracks = this.uploadedFiles.filter(entry => entry.visible).map(entry => entry.track);
       this.map.eachLayer(layer => this.map.removeLayer(layer));
       this.mapLayers[this.selectedMapStyle].addTo(this.map);
+      this.updateSatelliteLabels();
       currentTracks.forEach(track => track.addTo(this.map));
     }
+  }
+
+  private isShowingSatelliteLabels2d(): boolean {
+    return this.selectedMapStyle === 'satellite' && this.showSatelliteLabels;
+  }
+
+  /** Adds or removes only these layers, so that the imagery below doesn't load again */
+  private updateSatelliteLabels() {
+    const show = this.isShowingSatelliteLabels2d();
+    this.satelliteLabelLayers.forEach(layer => show ? layer.addTo(this.map) : layer.remove());
+  }
+
+  isSatelliteStyle(): boolean {
+    return (this.mapMode === '2d' ? this.selectedMapStyle : this.selected3dStyle) === 'satellite';
+  }
+
+  onShowSatelliteLabelsChange() {
+    this.updateSatelliteLabels();
+    this.map3d?.setShowLabels(this.showSatelliteLabels);
   }
 
   async setMapMode(mode: '2d' | '3d'): Promise<void> {
@@ -190,7 +270,9 @@ export class MapComponent {
     await this.loadMap3dStyles();
     const { Map3d } = await import('./map3d');
     const container = document.getElementById('map-3d-container') as HTMLElement;
-    return new Map3d(container, view, this.selected3dStyle, this.getTrackCoordinates(), this.opacity, this.gpxColor, this.useTrackHeight);
+    const map3d = new Map3d(container, view, this.selected3dStyle, this.getTracks3d(), this.opacity, this.useTrackHeight, this.showSatelliteLabels);
+    map3d.onTrackHover(index => this.onTrackHover(index));
+    return map3d;
   }
 
   private loadMap3dStyles(): Promise<void> {
@@ -203,8 +285,10 @@ export class MapComponent {
     });
   }
 
-  private getTrackCoordinates(): TrackCoordinates[] {
-    return this.uploadedFiles.map(entry => entry.coords.slice(entry.trimStart, entry.trimEnd + 1));
+  private getTracks3d(): Track3d[] {
+    return this.uploadedFiles
+      .filter(entry => entry.visible)
+      .map(entry => ({ coordinates: entry.coords.slice(entry.trimStart, entry.trimEnd + 1), color: entry.color }));
   }
 
   private toCoordinates(track: Leaflet.Polyline): TrackCoordinates {
@@ -213,39 +297,69 @@ export class MapComponent {
 
   onFileSelected(event: any) {
     const files = Array.from(event.target.files) as File[];
-    this.saveDisabled = files.length === 0;
+    this.fileErrors = [];
 
     files.forEach(file => {
       const reader = new FileReader();
-      reader.onload = (e: any) => {
-        const gpxData = e.target.result;
-        const geojson = gpx(new DOMParser().parseFromString(gpxData, 'text/xml'));
-        if (geojson?.features?.length > 0) {
-          const feature = geojson.features[0];
-          if (feature.geometry.type === 'LineString') {
-            const coords = feature.geometry.coordinates;
-            const latlngs = coords.map(c => Leaflet.latLng(c[1], c[0]));
-            const elevations = coords.map(c => c[2] || 0);
-            const distances = this.calculateDistances(coords);
-            const times = feature.properties?.['coordinateProperties']?.times as string[] | undefined;
-            const elapsed = this.calculateElapsed(times, coords.length);
-            const distance = distances[distances.length - 1];
-            const duration = this.calculateDuration(times);
-            const track = Leaflet.polyline(latlngs, { color: this.gpxColor, opacity: this.opacity }).addTo(this.map);
-            this.uploadedFiles.push({ file, track, coords, elevations, times, distances, elapsed, trimStart: 0, trimEnd: coords.length - 1, distance, duration });
-            this.map.fitBounds(track.getBounds());
-            this.map3d?.setTracks(this.getTrackCoordinates());
-            if (this.mapMode === '3d') {
-              this.map3d?.fitCoordinates(this.toCoordinates(track));
-            }
-            this.updateElevationProfile();
-            this.updateOverlays();
-          }
-        }
-      };
+      reader.onload = () => this.addFile(file, reader.result as string);
+      reader.onerror = () => this.fileErrors.push(`„${file.name}“ konnte nicht gelesen werden.`);
       reader.readAsText(file);
     });
     (document.getElementById('fileInput') as HTMLInputElement).value = '';
+  }
+
+  private addFile(file: File, content: string) {
+    const xml = new DOMParser().parseFromString(content, 'text/xml');
+    if (xml.querySelector('parsererror')) {
+      this.fileErrors.push(`„${file.name}“ ist keine gültige GPX-Datei.`);
+      return;
+    }
+    const parsed = readFirstTrack(gpx(xml));
+    if (!parsed) {
+      this.fileErrors.push(`„${file.name}“ enthält keine Strecke.`);
+      return;
+    }
+
+    const { coords, times } = parsed;
+    const latlngs = coords.map(c => Leaflet.latLng(c[1], c[0]));
+    const elevations = coords.map(c => c[2] || 0);
+    const distances = this.calculateDistances(coords);
+    const elapsed = this.calculateElapsed(times, coords.length);
+    const color = this.getNextColor();
+    const track = Leaflet.polyline(latlngs, { color, opacity: this.opacity }).addTo(this.map);
+    this.uploadedFiles.push({ file, track, color, visible: true, coords, elevations, distances, elapsed, trimStart: 0, trimEnd: coords.length - 1 });
+    this.saveDisabled = false;
+    this.map.fitBounds(track.getBounds());
+    this.map3d?.setTracks(this.getTracks3d());
+    if (this.mapMode === '3d') {
+      this.map3d?.fitCoordinates(this.toCoordinates(track));
+    }
+    this.updateElevationProfile();
+  }
+
+  /** The first color no track has, so that removing a file doesn't lead to two tracks of the same color */
+  private getNextColor(): string {
+    return TRACK_COLORS.find(color => !this.uploadedFiles.some(entry => entry.color === color))
+      ?? TRACK_COLORS[this.uploadedFiles.length % TRACK_COLORS.length];
+  }
+
+  toggleTrackVisibility(entry: UploadedFile) {
+    this.clearHoveredPoint();
+    entry.visible = !entry.visible;
+    if (entry.visible) {
+      entry.track.addTo(this.map);
+    } else {
+      entry.track.remove();
+    }
+    this.map3d?.setTracks(this.getTracks3d());
+    this.updateElevationProfile();
+  }
+
+  onTrackColorInput(entry: UploadedFile, event: Event) {
+    entry.color = (event.target as HTMLInputElement).value;
+    entry.track.setStyle({ color: entry.color });
+    this.map3d?.setTracks(this.getTracks3d());
+    this.updateElevationProfile();
   }
 
   removeFile(index: number) {
@@ -253,32 +367,53 @@ export class MapComponent {
     if (entry) {
       this.map.removeLayer(entry.track);
       this.uploadedFiles.splice(index, 1);
-      this.map3d?.setTracks(this.getTrackCoordinates());
+      this.map3d?.setTracks(this.getTracks3d());
       this.saveDisabled = this.uploadedFiles.length === 0;
       this.updateElevationProfile();
-      this.updateOverlays();
     }
   }
 
-  /** The file the elevation profile belongs to, as it's only shown for exactly one file */
+  /** The file the elevation profile belongs to, as it's only shown for exactly one visible track */
   get singleFile(): UploadedFile | null {
-    return this.uploadedFiles.length === 1 ? this.uploadedFiles[0] : null;
+    const visible = this.uploadedFiles.filter(entry => entry.visible);
+    return visible.length === 1 ? visible[0] : null;
   }
 
   isTrimmed(entry: UploadedFile): boolean {
     return entry.trimStart > 0 || entry.trimEnd < entry.coords.length - 1;
   }
 
+  getTrackLength(entry: UploadedFile): number {
+    return entry.distances[entry.distances.length - 1];
+  }
+
+  /** The handles are inputs for a distance, as that's what the chart shows, but they select points */
   onTrimInput(entry: UploadedFile, edge: 'start' | 'end', event: Event) {
     const input = event.target as HTMLInputElement;
-    const value = Number(input.value);
+    let point = nearestPoint(entry.distances, Number(input.value));
+    if (edge === 'end') {
+      // Points in the same place all lie under the handle, so an end handle includes them
+      while (entry.distances[point + 1] === entry.distances[point]) point++;
+    }
+    this.moveTrimHandle(entry, edge, point, input);
+  }
+
+  /** The arrow keys go from point to point, as a step in distance can be too small to reach the next one */
+  onTrimKeydown(entry: UploadedFile, edge: 'start' | 'end', event: KeyboardEvent) {
+    const step = ({ ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 } as { [key: string]: number })[event.key];
+    if (!step) return;
+    event.preventDefault();
+    this.moveTrimHandle(entry, edge, (edge === 'start' ? entry.trimStart : entry.trimEnd) + step, event.target as HTMLInputElement);
+  }
+
+  private moveTrimHandle(entry: UploadedFile, edge: 'start' | 'end', point: number, input: HTMLInputElement) {
     // The selection always keeps at least two points, so that there is still a line to draw
     if (edge === 'start') {
-      entry.trimStart = Math.min(value, entry.trimEnd - 1);
-      input.value = String(entry.trimStart);
+      entry.trimStart = Math.max(Math.min(point, entry.trimEnd - 1), 0);
+      input.value = String(entry.distances[entry.trimStart]);
     } else {
-      entry.trimEnd = Math.max(value, entry.trimStart + 1);
-      input.value = String(entry.trimEnd);
+      entry.trimEnd = Math.min(Math.max(point, entry.trimStart + 1), entry.coords.length - 1);
+      input.value = String(entry.distances[entry.trimEnd]);
     }
     this.applyTrim(entry);
   }
@@ -292,21 +427,79 @@ export class MapComponent {
   private applyTrim(entry: UploadedFile) {
     const coords = entry.coords.slice(entry.trimStart, entry.trimEnd + 1);
     entry.track.setLatLngs(coords.map(c => Leaflet.latLng(c[1], c[0])));
-    entry.distance = entry.distances[entry.trimEnd] - entry.distances[entry.trimStart];
-    entry.duration = this.calculateDuration(this.getSelectedTimes(entry));
-    this.map3d?.setTracks(this.getTrackCoordinates());
+    this.map3d?.setTracks(this.getTracks3d());
     this.updateElevationProfile();
-    this.updateOverlays();
   }
 
-  private getSelectedTimes(entry: UploadedFile): string[] | undefined {
-    if (!this.isTrimmed(entry)) return entry.times;
-    // togeojson skips points without a time, in which case the times don't line up with the points
-    if (entry.times?.length !== entry.coords.length) return undefined;
-    return entry.times.slice(entry.trimStart, entry.trimEnd + 1);
+  onProfilePointerMove(event: PointerEvent) {
+    this.setHoveredPoint(this.getProfilePoint(event));
+  }
+
+  onProfilePointerDown(event: PointerEvent) {
+    // A finger doesn't hover, so it only moves the cursor after touching the chart
+    this.setHoveredPoint(this.getProfilePoint(event));
+    this.pressedProfileBackground = event.target === event.currentTarget;
+  }
+
+  /** Centers the map on the point, unless this is the end of dragging a handle or a click on a button */
+  onProfileClick(event: MouseEvent) {
+    const point = this.getProfilePoint(event);
+    if (point === null || !this.pressedProfileBackground || event.target !== event.currentTarget) return;
+
+    const coords = this.singleFile!.coords[point];
+    if (this.mapMode === '3d') {
+      this.map3d?.panTo(coords);
+    } else {
+      this.map.panTo([coords[1], coords[0]]);
+    }
+  }
+
+  private getProfilePoint(event: MouseEvent): number | null {
+    const entry = this.singleFile;
+    if (!entry) return null;
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const fraction = (event.clientX - rect.left - PROFILE_PADDING.left) / (rect.width - PROFILE_PADDING.left - PROFILE_PADDING.right);
+    return fraction >= 0 && fraction <= 1 ? pointAtFraction(entry.distances, fraction) : null;
+  }
+
+  clearHoveredPoint() {
+    this.setHoveredPoint(null);
+  }
+
+  private setHoveredPoint(index: number | null) {
+    if (index === this.hoveredPoint) return;
+    this.hoveredPoint = index;
+
+    const point = index === null ? null : this.singleFile!.coords[index];
+    if (point) {
+      // Adding it again has no effect, unless switching the map style has removed it
+      this.hoverMarker.setLatLng([point[1], point[0]]).addTo(this.map);
+    } else {
+      this.hoverMarker.remove();
+    }
+    this.map3d?.setMarker(point);
+  }
+
+  getCursorLeft(entry: UploadedFile, index: number): string {
+    const { left, right } = PROFILE_PADDING;
+    return `calc(${left}px + (100% - ${left + right}px) * ${distanceFraction(entry.distances, index)})`;
+  }
+
+  /** Whether the point is so far along that a label next to it wouldn't fit on its right */
+  isInSecondHalf(entry: UploadedFile, index: number): boolean {
+    return distanceFraction(entry.distances, index) > 0.5;
+  }
+
+  getCursorLabel(entry: UploadedFile, index: number): string {
+    const parts = [this.formatDistance(entry.distances[index]), `${Math.round(entry.elevations[index])} m`];
+    if (entry.elapsed) {
+      parts.push(this.formatDuration(entry.elapsed[index]));
+    }
+    return parts.join(' · ');
   }
 
   clearFilesAndTracks() {
+    this.clearHoveredPoint();
     this.uploadedFiles.forEach(entry => this.map.removeLayer(entry.track));
     this.uploadedFiles = [];
     this.map3d?.setTracks([]);
@@ -323,6 +516,7 @@ export class MapComponent {
     if (this.saveDisabled || this.isExporting) return;
 
     this.isExporting = true;
+    this.clearHoveredPoint(); // The marker on the map shouldn't end up in the image
     const mapWrapper = document.getElementById('map-wrapper') as HTMLElement;
     const mapContainer = document.getElementById('map-container') as HTMLElement;
 
@@ -421,11 +615,11 @@ export class MapComponent {
   }
 
   private waitForTilesToLoad(): Promise<void> {
-    const layer = this.mapLayers[this.selectedMapStyle];
+    const layers = [this.mapLayers[this.selectedMapStyle], ...(this.isShowingSatelliteLabels2d() ? this.satelliteLabelLayers : [])];
     const deadline = Date.now() + 30000; // Don't block the export on a stalled tile server
     return new Promise((resolve) => {
       const checkLoading = () => {
-        if (!layer.isLoading() || Date.now() > deadline) {
+        if (!layers.some(layer => layer.isLoading()) || Date.now() > deadline) {
           // Let the 200ms tile fade-in finish
           setTimeout(resolve, 300);
         } else {
@@ -449,44 +643,6 @@ export class MapComponent {
   toggleElevationProfile() {
     this.exportSettings.showElevation = !this.exportSettings.showElevation;
     this.updateElevationProfile();
-  }
-
-  hasDuration(): boolean {
-    return this.uploadedFiles.some(f => f.duration !== null);
-  }
-
-  getTotalDistance(): number {
-    return this.uploadedFiles.reduce((sum, f) => sum + f.distance, 0);
-  }
-
-  getTotalDuration(): number | null {
-    const durations = this.uploadedFiles.filter(f => f.duration !== null).map(f => f.duration as number);
-    if (durations.length === 0) return null;
-    return durations.reduce((sum, d) => sum + d, 0);
-  }
-
-  updateOverlays() {
-    const durationEl = document.getElementById('duration-overlay');
-    const distanceEl = document.getElementById('distance-overlay');
-
-    if (durationEl) {
-      const totalDuration = this.getTotalDuration();
-      if (this.exportSettings.showDuration && totalDuration !== null && this.uploadedFiles.length > 0) {
-        durationEl.style.display = 'inline-block';
-        durationEl.textContent = this.formatDuration(totalDuration);
-      } else {
-        durationEl.style.display = 'none';
-      }
-    }
-
-    if (distanceEl) {
-      if (this.exportSettings.showDistance && this.uploadedFiles.length > 0) {
-        distanceEl.style.display = 'inline-block';
-        distanceEl.textContent = this.formatDistance(this.getTotalDistance());
-      } else {
-        distanceEl.style.display = 'none';
-      }
-    }
   }
 
   private calculateDistances(coords: number[][]): number[] {
@@ -523,14 +679,6 @@ export class MapComponent {
     return deg * (Math.PI / 180);
   }
 
-  private calculateDuration(times: string[] | undefined): number | null {
-    if (!times || times.length < 2) return null;
-    const start = new Date(times[0]).getTime();
-    const end = new Date(times[times.length - 1]).getTime();
-    if (isNaN(start) || isNaN(end)) return null;
-    return (end - start) / 1000; // Duration in seconds
-  }
-
   formatDuration(seconds: number): string {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
@@ -560,6 +708,7 @@ export class MapComponent {
     const showProfile = this.exportSettings.showElevation && entry !== null;
     mapWrapper.classList.toggle('has-elevation', showProfile);
     if (!entry || !showProfile) {
+      this.clearHoveredPoint();
       container.style.display = 'none';
       return;
     }
@@ -570,20 +719,23 @@ export class MapComponent {
 
     // Resize canvas to match map width
     const rect = mapWrapper.getBoundingClientRect();
-    canvas.width = rect.width;
-    canvas.height = 134;
+    const scale = this.getProfileScale();
+    canvas.width = Math.round(rect.width * scale);
+    canvas.height = Math.round(PROFILE_HEIGHT * scale);
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    // Everything below is in CSS pixels, so the text keeps its size and only gets sharper
+    ctx.setTransform(canvas.width / rect.width, 0, 0, canvas.height / PROFILE_HEIGHT, 0, 0);
 
     // The whole track while choosing the selection, but only the selection in the image
     const shown = (values: number[]) => this.isExporting ? values.slice(entry.trimStart, entry.trimEnd + 1) : values;
     const selection = entry.elevations.slice(entry.trimStart, entry.trimEnd + 1);
     const allElevations = shown(entry.elevations);
 
-    const width = canvas.width;
-    const height = canvas.height;
-    const padding = { top: 10, bottom: 59, left: 45, right: 10 };
+    const width = rect.width;
+    const height = PROFILE_HEIGHT;
+    const padding = PROFILE_PADDING;
     const chartWidth = width - padding.left - padding.right;
     const chartHeight = height - padding.top - padding.bottom;
 
@@ -619,10 +771,11 @@ export class MapComponent {
       ctx.fillText(`${Math.round(elev)}m`, padding.left - 5, y + 4);
     }
 
-    const toX = (i: number) => padding.left + (i / (allElevations.length - 1)) * chartWidth;
+    const shownDistances = shown(entry.distances);
+    const toX = (i: number) => padding.left + distanceFraction(shownDistances, i) * chartWidth;
     const chartBottom = padding.top + chartHeight;
     const maxTicks = Math.floor(chartWidth / 80);
-    const distanceAxis = distanceTicks(shown(entry.distances), maxTicks);
+    const distanceAxis = distanceTicks(shownDistances, maxTicks);
 
     // Continue the distance markers up through the chart
     ctx.strokeStyle = '#eee';
@@ -635,7 +788,7 @@ export class MapComponent {
 
     // Draw elevation profile
     ctx.beginPath();
-    ctx.strokeStyle = this.gpxColor;
+    ctx.strokeStyle = entry.color;
     ctx.lineWidth = 2;
 
     allElevations.forEach((elev, i) => {
@@ -650,11 +803,10 @@ export class MapComponent {
     ctx.lineTo(padding.left + chartWidth, padding.top + chartHeight);
     ctx.lineTo(padding.left, padding.top + chartHeight);
     ctx.closePath();
-    ctx.fillStyle = this.gpxColor.replace(')', ', 0.3)').replace('rgb', 'rgba');
-    if (!ctx.fillStyle.toString().includes('rgba')) {
-      ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
-    }
+    ctx.fillStyle = entry.color;
+    ctx.globalAlpha = 0.3;
     ctx.fill();
+    ctx.globalAlpha = 1;
 
     // Fade out what is outside the selection
     if (!this.isExporting) {
@@ -678,6 +830,15 @@ export class MapComponent {
     ctx.fillText(`Max: ${Math.round(Math.max(...selection))}m`, width - padding.right - 5, height - 5);
   }
 
+  /**
+   * How many canvas pixels to use per CSS pixel, as drawing fewer than the screen has looks blurred.
+   * In the image, a 3D export scales everything up by its ratio, while a 2D export has already enlarged the map.
+   */
+  private getProfileScale(): number {
+    if (!this.isExporting) return window.devicePixelRatio || 1;
+    return this.mapMode === '3d' ? this.exportSettings.pixelRatio : 1;
+  }
+
   private drawAxis(ctx: CanvasRenderingContext2D, title: string, y: number, ticks: AxisTick[] | null, toX: (position: number) => number, left: number, right: number) {
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#666';
@@ -697,7 +858,7 @@ export class MapComponent {
       return;
     }
 
-    // Points are not evenly spaced in distance or time, so a tick can get too close to the one before it
+    // Time doesn't pass evenly along the distance, so a tick can get too close to the one before it
     let lastLabelEnd = -Infinity;
     ticks.forEach(tick => {
       const x = toX(tick.position);
@@ -707,7 +868,7 @@ export class MapComponent {
       ctx.stroke();
 
       const labelWidth = ctx.measureText(tick.label).width;
-      const labelStart = Math.min(x - labelWidth / 2, ctx.canvas.width - labelWidth - 2);
+      const labelStart = Math.min(x - labelWidth / 2, right + PROFILE_PADDING.right - labelWidth - 2);
       if (labelStart >= lastLabelEnd + 8) {
         ctx.fillText(tick.label, labelStart, y + 15);
         lastLabelEnd = labelStart + labelWidth;

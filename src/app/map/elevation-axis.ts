@@ -24,6 +24,43 @@ export function durationTicks(elapsed: number[], maxTicks: number): AxisTick[] {
   return ticksEvery(elapsed, step, formatDurationTick);
 }
 
+/**
+ * How far along the track a point lies, from 0 to 1, for a fractional point index and the distance
+ * in km at each point. A track that doesn't get anywhere has its points spread out evenly instead.
+ */
+export function distanceFraction(distances: number[], position: number): number {
+  const total = range(distances);
+  if (total <= 0) return distances.length < 2 ? 0 : position / (distances.length - 1);
+  const previous = Math.floor(position);
+  const next = Math.min(previous + 1, distances.length - 1);
+  const distance = distances[previous] + (distances[next] - distances[previous]) * (position - previous);
+  return (distance - distances[0]) / total;
+}
+
+/** The index of the first point closest to a distance in km, for the rising distances of a track. */
+export function nearestPoint(distances: number[], distance: number): number {
+  let low = 0;
+  let high = distances.length - 1;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (distances[middle] < distance) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 && distance - distances[low - 1] <= distances[low] - distance ? firstOfRun(distances, low - 1) : low;
+}
+
+function firstOfRun(distances: number[], index: number): number {
+  while (index > 0 && distances[index - 1] === distances[index]) index--;
+  return index;
+}
+
+/** The inverse of distanceFraction(), rounded to the closest point. */
+export function pointAtFraction(distances: number[], fraction: number): number {
+  const total = range(distances);
+  if (total <= 0) return Math.round(fraction * (distances.length - 1));
+  return nearestPoint(distances, distances[0] + fraction * total);
+}
+
 function range(values: number[]): number {
   return values.length < 2 ? 0 : values[values.length - 1] - values[0];
 }
