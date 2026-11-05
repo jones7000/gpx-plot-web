@@ -26,6 +26,7 @@ export class MapComponent {
     showDistance: true,
     showDuration: true
   };
+  panelOpen: boolean = true;
   showExportPanel: boolean = false;
   isExporting: boolean = false;
   resolutionPresets = [
@@ -35,7 +36,7 @@ export class MapComponent {
   ];
 
   map!: L.Map;
-  selectedMapStyle: string = 'dark';
+  selectedMapStyle: string = 'light';
   mapLayers: { [key: string]: Leaflet.TileLayer } = {
     dark: Leaflet.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap &copy; CartoDB'
@@ -54,13 +55,16 @@ export class MapComponent {
     }),
   };
   options = {
-    layers: [this.mapLayers['light']],
+    layers: [this.mapLayers[this.selectedMapStyle]],
     zoom: 10,
     center: Leaflet.latLng(51.505, -0.09),
+    zoomControl: false,
   };
 
   onMapReady(map: L.Map) {
     this.map = map;
+    // The default top left position is taken by the panel
+    Leaflet.control.zoom({ position: 'topright' }).addTo(map);
   }
 
   switchMapStyle() {
@@ -143,6 +147,7 @@ export class MapComponent {
     const originalWidth = mapContainer.style.width;
     const originalHeight = mapContainer.style.height;
     const originalWrapperWidth = mapWrapper.style.width;
+    const originalWrapperHeight = mapWrapper.style.height;
     const originalZoom = this.map.getZoom();
     const originalCenter = this.map.getCenter();
     const ratio = this.exportSettings.pixelRatio;
@@ -162,6 +167,7 @@ export class MapComponent {
       if (ratio > 1) {
         const rect = mapContainer.getBoundingClientRect();
         mapWrapper.style.width = `${rect.width * ratio}px`;
+        mapWrapper.style.height = `${rect.height * ratio}px`;
         mapContainer.style.width = `${rect.width * ratio}px`;
         mapContainer.style.height = `${rect.height * ratio}px`;
         this.map.invalidateSize();
@@ -169,10 +175,10 @@ export class MapComponent {
         // Zoom in to compensate for larger viewport (log2 of ratio)
         const zoomAdjust = Math.log2(ratio);
         this.map.setView(originalCenter, originalZoom + zoomAdjust, { animate: false });
-
-        // Wait for tiles to load
-        await this.waitForTilesToLoad();
       }
+
+      // Wait for tiles to load
+      await this.waitForTilesToLoad();
 
       const options: any = {
         filter: (node: any) => !node.classList?.contains('leaflet-control'),
@@ -203,6 +209,7 @@ export class MapComponent {
     } finally {
       // Restore original state
       mapWrapper.style.width = originalWrapperWidth;
+      mapWrapper.style.height = originalWrapperHeight;
       mapContainer.style.width = originalWidth;
       mapContainer.style.height = originalHeight;
       this.map.invalidateSize();
@@ -216,11 +223,12 @@ export class MapComponent {
   }
 
   private waitForTilesToLoad(): Promise<void> {
+    const layer = this.mapLayers[this.selectedMapStyle];
+    const deadline = Date.now() + 30000; // Don't block the export on a stalled tile server
     return new Promise((resolve) => {
       const checkLoading = () => {
-        const tilesLoading = document.querySelectorAll('.leaflet-tile-loading').length;
-        if (tilesLoading === 0) {
-          // Add small delay for rendering
+        if (!layer.isLoading() || Date.now() > deadline) {
+          // Let the 200ms tile fade-in finish
           setTimeout(resolve, 300);
         } else {
           setTimeout(checkLoading, 100);
@@ -341,7 +349,9 @@ export class MapComponent {
     if (!container || !mapContainer) return;
 
     // Only show elevation profile for exactly one file
-    if (!this.exportSettings.showElevation || this.uploadedFiles.length !== 1) {
+    const showProfile = this.exportSettings.showElevation && this.uploadedFiles.length === 1;
+    document.getElementById('map-wrapper')?.classList.toggle('has-elevation', showProfile);
+    if (!showProfile) {
       container.style.display = 'none';
       return;
     }

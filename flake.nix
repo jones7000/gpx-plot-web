@@ -17,7 +17,7 @@
         nodejs = nodejsFor pkgs;
         # Update whenever package-lock.json changes: set to pkgs.lib.fakeHash,
         # run `nix build` and copy the hash from the error message.
-        npmDepsHash = "sha256-7axF4XTPJxtj+8u4qQC3lmEX5h6lcy8+kU1xKcUEeks=";
+        npmDepsHash = "sha256-/8I82HbCU5FXI9wWyPmgXJDRgEEnb3EcwXFwPzKhVCQ=";
         env.NG_CLI_ANALYTICS = "false";
       };
     in

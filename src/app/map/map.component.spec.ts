@@ -55,6 +55,34 @@ describe('MapComponent', () => {
     expect(fixture.nativeElement.querySelector('.leaflet-container')).toBeTruthy();
   });
 
+  it('should start with the light map style selected and shown', async () => {
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(component.selectedMapStyle).toBe('light');
+    expect(component.map.hasLayer(component.mapLayers['light'])).toBeTrue();
+    expect(fixture.nativeElement.querySelector('#mapStyle').value).toBe('light');
+  });
+
+  it('should fill the viewport with the map', () => {
+    const rect = fixture.nativeElement.querySelector('#map-container').getBoundingClientRect();
+
+    expect(rect.width).toBe(window.innerWidth);
+    expect(rect.height).toBe(window.innerHeight);
+  });
+
+  it('should collapse the panel without losing its controls', () => {
+    const element: HTMLElement = fixture.nativeElement;
+    const body = element.querySelector('.panel-body') as HTMLElement;
+    expect(body.hidden).toBeFalse();
+
+    (element.querySelector('.panel-toggle') as HTMLElement).click();
+    fixture.detectChanges();
+
+    expect(body.hidden).toBeTrue();
+    expect(element.querySelector('#fileInput')).toBeTruthy();
+  });
+
   it('should keep saving disabled until a file is uploaded', () => {
     expect(component.saveDisabled).toBeTrue();
     expect(fixture.nativeElement.querySelector('.save-btn').disabled).toBeTrue();
@@ -126,6 +154,14 @@ describe('MapComponent', () => {
 
     expect(component.map.hasLayer(track)).toBeTrue();
     expect(component.map.hasLayer(component.mapLayers['dark'])).toBeTrue();
+  });
+
+  it('should wait for the tiles to load before exporting', async () => {
+    const isLoading = spyOn(component.mapLayers['light'], 'isLoading').and.returnValues(true, true, false);
+
+    await (component as any).waitForTilesToLoad();
+
+    expect(isLoading).toHaveBeenCalledTimes(3);
   });
 
   it('should format durations', () => {

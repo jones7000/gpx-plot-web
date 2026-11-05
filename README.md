@@ -4,11 +4,12 @@ A single-page web app that plots GPX tracks on an interactive map and exports th
 
 ## Features
 
-- Load one or more GPX files and draw them as tracks on a [Leaflet](https://leafletjs.com/) map
+- Full-screen [Leaflet](https://leafletjs.com/) map with a collapsible control panel in the top left corner
+- Load one or more GPX files and draw them as tracks on the map
 - Choose from five map styles and adjust the track opacity
 - Show total distance and duration as overlays on the map
 - Show an elevation profile when exactly one file is loaded
-- Export the map with its overlays as PNG or JPEG at 1x, 2x or 3x resolution
+- Export the current map view with its overlays as PNG or JPEG at 1x, 2x or 3x the window size
 
 The user interface is in German.
 
@@ -85,8 +86,6 @@ Nix only sees files known to Git, so run `git add` on new files before using the
 ## Known issues
 
 - The **Dunkel** map style shows "API KEY REQUIRED" watermarks because the CARTO tile URL now requires an API key.
-- The map starts with the light style while the style selector shows **Dunkel**.
-- At 2x resolution, exports occasionally contain lighter tiles. This is most visible on the dark style.
 
 ## To Do
 
