@@ -520,11 +520,11 @@ describe('MapComponent', () => {
     await upload('timed.gpx', TRACK_WITH_TIME);
     const track = component.uploadedFiles[0].track;
 
-    component.selectedMapStyle = 'dark';
+    component.selectedMapStyle = 'streets';
     component.switchMapStyle();
 
     expect(component.map.hasLayer(track)).toBeTrue();
-    expect(component.map.hasLayer(component.mapLayers['dark'])).toBeTrue();
+    expect(component.map.hasLayer(component.mapLayers['streets'])).toBeTrue();
   });
 
   describe('satellite labels', () => {

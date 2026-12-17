@@ -1,3 +1,4 @@
+import { ESRI_IMAGERY_ATTRIBUTION, ESRI_REFERENCE_ATTRIBUTION } from './attribution';
 import { GeoJSONSource, LngLatBounds, Map as MapLibreMap, MapMouseEvent, NavigationControl, RasterSourceSpecification, setWorkerUrl, StyleSpecification } from 'maplibre-gl';
 import { ElevatedTrackLayer, Track3d } from './elevated-track-layer';
 import { closestOnLine, closestToLocation, TRACK_HOVER_TOLERANCE } from './track-hover';
@@ -31,7 +32,6 @@ function esriSource(service: string, attribution: string): RasterSourceSpecifica
   };
 }
 
-const ESRI_REFERENCE_ATTRIBUTION = 'Esri, HERE, Garmin, &copy; OpenStreetMap Contributors';
 
 /** Transparent layers on top of the satellite imagery, in this order */
 const SATELLITE_LABEL_LAYERS: { [id: string]: string } = {
@@ -42,7 +42,7 @@ const SATELLITE_LABEL_LAYERS: { [id: string]: string } = {
 const STYLES: { [key in Map3dStyle]: string | StyleSpecification } = {
   satellite: {
     version: 8,
-    sources: { satellite: esriSource('World_Imagery', '&copy; Esri & Contributors') },
+    sources: { satellite: esriSource('World_Imagery', ESRI_IMAGERY_ATTRIBUTION) },
     layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }]
   },
   light: 'https://tiles.openfreemap.org/styles/liberty',

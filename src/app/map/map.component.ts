@@ -6,6 +6,7 @@ import { LocationResult, searchLocations } from './geocoding';
 import { AxisTick, distanceFraction, distanceTicks, durationTicks, nearestPoint, pointAtFraction } from './elevation-axis';
 import { readFirstTrack } from './gpx-track';
 import { closestToLocation, TRACK_HOVER_TOLERANCE } from './track-hover';
+import { ESRI_IMAGERY_ATTRIBUTION, ESRI_REFERENCE_ATTRIBUTION } from './attribution';
 import type { Map3d, Map3dStyle, Map3dView, Track3d, TrackCoordinates } from './map3d';
 
 /** Where the chart lies within the canvas of the elevation profile */
@@ -15,7 +16,6 @@ const PROFILE_HEIGHT = 134;
 /** The same width up to which the styles treat a screen as small */
 const SMALL_SCREEN_WIDTH = 600;
 
-const ESRI_REFERENCE_ATTRIBUTION = 'Esri, HERE, Garmin, &copy; OpenStreetMap Contributors';
 
 /** What new tracks get, in this order. These stand out on both aerial imagery and light maps. */
 const TRACK_COLORS = ['#ff0000', '#2563eb', '#f97316', '#e11d9b', '#06b6d4', '#facc15'];
@@ -100,20 +100,19 @@ export class MapComponent {
   map!: L.Map;
   selectedMapStyle: string = 'light';
   mapLayers: { [key: string]: Leaflet.TileLayer } = {
-    dark: Leaflet.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CartoDB'
-    }),
-    light: Leaflet.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap Contributors'
+    light: Leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende'
     }),
     satellitelite: Leaflet.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenTopoMap'
+      maxZoom: 17,
+      attribution: 'Kartendaten: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende, SRTM | Kartendarstellung: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC-BY-SA</a>)'
     }),
     streets: Leaflet.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap HOT'
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende, Kartenstil: <a href="https://www.hotosm.org/">Humanitarian OpenStreetMap Team</a>, gehostet von <a href="https://openstreetmap.fr/">OpenStreetMap France</a>'
     }),
     satellite: Leaflet.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      attribution: '&copy; Esri & Contributors'
+      attribution: ESRI_IMAGERY_ATTRIBUTION
     }),
   };
   /** Transparent layers on top of the satellite imagery, in this order */
